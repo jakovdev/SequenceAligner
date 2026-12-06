@@ -1,174 +1,95 @@
 /* SPDX-License-Identifier: MIT */
-/**
- * @page progress.h
- * @author Jakov Dragičević (github:jakovdev)
- * @copyright MIT License.
- * @brief Progress bar display.
- * @details
- * Supports both Windows and common POSIX systems and ANSI C/C++ or later.
- * @note If you get declaration errors on POSIX systems define @c _POSIX_C_SOURCE
- * to >= @c 199309L before including anything in the implementer source file
+/* author: Jakov Dragičević (github:jakovdev)
+ * copyright: MIT License
  *
- * @attention Limitations:
+ * Supports both Windows, common POSIX systems and ANSI C/C++ or later.
+ * If you get declaration errors on POSIX systems define _POSIX_C_SOURCE
+ * to >= @c 199309L before including anything in the implementer source file.
+ * Documentation ends at `End of documentation`.
+ *
+ * Limitations:
  * - Only one progress monitor can be active at a time.
  * - Only prints whole/integer percentage points (0%, 1%, ... 99%, 100%).
- * - Calls @ref progress_bar in 250ms intervals except after @ref progress_end.
+ * - Calls progress_bar in 250ms intervals except after progress_end.
  *
- * @see @subpage progress_intro "Progress bar display"
+ * Quick Start:
+ * 1. Before parallel region in main thread call progress_start()
+ * 2. Inside parallel region in the outer-most loop call progress_add()
+ * 3. After parallel region in main thread call progress_end()
  *
- * Source code:
- * @include progress.h
- */
+ * You can also use this for non-CPU/non-parallel workloads:
+ * 1. Call progress_start() with threads = 1
+ * 2. Call progress_add() with actual amount of work done out of total
+ * 3. Call progress_end() when done.
+ *
+ * Example:
 
-/**
- * @page progress_intro Progress bar display
- *
- * # Overview
- * @ref progress.h "progress.h" provides a header-only progress bar display
- * module for C codebases.
- *
- * # Feature Highlights
- * - Low/no overhead
- * - Customizeable "display" functionality
- *
- * # Quick Start
- * 1. Before parallel region in main thread call @ref progress_start.
- * 2. Inside parallel region in the outer-most loop call @ref progress_add.
- * 3. After parallel region in main thread call @ref progress_end.
- *
- * You can also use this for non-CPU/parallel workloads, in which case:
- * 1. Call @ref progress_start with @p threads = 1
- * 2. Call @ref progress_add with actual amount of work done out of @p total
- * 3. Call @ref progress_end when done.
- *
- * # Example #1
- * @code{.c}
- * progress_start(total_items, num_threads, "Processing items");
- * #pragma omp parallel
- * {
- *     #pragma omp for
- *     for (int i = 0; i < total_items; i++) {
- *         process_item(i);
- *         progress_add(1);
- *     }
- * }
- * progress_end();
- * @endcode
- *
- * # Example #2
- * @code{.c}
- * progress_start(rows * cols, num_threads, "Processing matrix");
- * double time_begin = current_time();
- * #pragma omp parallel
- * {
- *     #pragma omp for
- *     for (int i = 0; i < rows; i++) {
- *         for (int j = 0; j < cols; j++) {
- *             process_matrix_cell(i, j);
- *         }
- *         progress_add(cols); // minimize progress_add() calls
- *     }
- * }
- * double time_end = current_time(); // Do not include progress_end() time
- * progress_end(); // prints "\rProcessing matrix 100%" by default
- * printf("Matrix processing time: %.2f", time_end - time_begin);
- * @endcode
- *
- * # Example #3
- * @code{.c}
- * progress_start(total, 1, "Kernel progress");
- * while (start < total)
- * {
- *     size_t batch = start + BATCH_SIZE > total ? total - start : BATCH_SIZE;
- *     gpu_kernel_batch(start, batch, kernel, args);
- *     gpu_kernel_wait();
- *     progress_add(batch);
- *     start += batch;
- * }
- * progress_end();
- * @endcode
- *
- * # Docs Navigation
- * - @ref progress_core "Core API"
- * - @ref progress_customizable "Customization Points"
+progress_start(rows * cols, num_threads, "Processing matrix");
+double time_begin = current_time();
+#pragma omp parallel
+{
+    #pragma omp for
+    for (int i = 0; i < rows; i++) {
+        for (int j = 0; j < cols; j++) {
+            process_matrix_cell(i, j);
+        }
+        progress_add(cols); // outer-most to minimize progress_add() calls
+    }
+}
+double time_end = current_time(); // Do not include progress_end() time
+progress_end(); // prints "\rProcessing matrix 100%" by default
+printf("Matrix processing time: %.2f", time_end - time_begin);
+
+ * GPU example:
+
+progress_start(total, 1, "Kernel progress");
+while (start < total)
+{
+    size_t batch = start + BATCH_SIZE > total ? total - start : BATCH_SIZE;
+    gpu_kernel_batch(start, batch, kernel, args);
+    gpu_kernel_wait();
+    progress_add(batch);
+    start += batch;
+}
+progress_end();
+
  */
 
 #ifndef PROGRESS_H_
 #define PROGRESS_H_
 
 #include <stddef.h>
-
-/** @defgroup progress_core progress.h: Core API */
-/** @defgroup progress_customizable progress.h: Customization Points */
-
-/** @addtogroup progress_core
- * @brief Progress monitor creation and manipulation.
- */
-
-/** @ingroup progress_core
- * @brief Starts the progress monitor thread.
- *
- * Creates a background thread that updates the progress bar every 250ms.
- * Must be called from the main thread before starting parallel work.
- * Automatically adjusts counter update frequency based on @p total, @p threads.
- *
- * @param total Total number of work units to complete.
- * @param threads Number of threads that will be adding to counter.
- * @param message Description displayed alongside the progress bar.
- * @return 0/false if thread creation fails or already running, else 1/true.
- */
-int progress_start(size_t total, int threads, const char *message);
-
-/** @ingroup progress_core
- * @brief Increments the internal thread-local progress counter.
- *
- * Must be called from all threads that perform work out of @p total.
- * Progress is thread-local to minimize atomic operations on global counter.
- * Does not guarantee immediate update if @p amount too small.
- * Recommended to call in the outer-most loop with highest @p amount possible.
- *
- * @param amount Number of thread-local work units completed out of @p total.
- */
-void progress_add(size_t amount);
-
-/** @ingroup progress_core
- * @brief Displays 100% and stops the progress monitor thread.
- *
- * Must be called from the main thread after all parallel work completes before
- * starting another progress monitor.
- */
-void progress_end(void);
-
-#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L) || \
+	defined(__cplusplus)
 typedef bool progress_bool_t;
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
 #include <stdbool.h>
-typedef bool progress_bool_t;
-#elif defined(__cplusplus)
 typedef bool progress_bool_t;
 #else
 typedef int progress_bool_t;
 #endif
 
-/** @addtogroup progress_customizable
- * @brief Customization points for overriding default behaviors.
- * @details
- * Define the following macros before including @ref progress.h to override
- * default implementations.
- */
+/* Creates a background thread that updates the progress bar every 250ms.
+ * Must be called from the main thread before starting parallel work.
+ * Returns false if thread creation fails or already running. */
+progress_bool_t progress_start(size_t total, int threads, const char *message);
 
-#ifdef PROGRESS_EXTERN_DISABLE
-/** @ingroup progress_customizable
- * @brief Set to true/1 to ignore function calls.
- * @note Available when @c PROGRESS_EXTERN_DISABLE is defined before including
- * @ref progress.h.
- */
-extern progress_bool_t progress_disable;
-#endif
+/* Must be called with thread-local work units completed out of total.
+ * Does not guarantee immediate update if amount too small.
+ * Recommended to call in the outer-most loop with highest amount possible. */
+void progress_add(size_t amount);
+
+/* Must be called from the main thread after all parallel work completes before
+ * starting another progress monitor. */
+void progress_end(void);
+
+/* Declares progress_disable, set it to true to disable progress bars */
+#define PROGRESS_EXTERN_DISABLE extern progress_bool_t progress_disable
 
 #endif /* PROGRESS_H_ */
 #if defined(PROGRESS_IMPLEMENTATION) && !defined(_PROGRESS_IMPLEMENTED)
 #define _PROGRESS_IMPLEMENTED
+
 progress_bool_t progress_disable;
 
 #ifndef PROGRESS_PRINT_H
@@ -176,6 +97,12 @@ progress_bool_t progress_disable;
 #include <stdio.h>
 #else
 #ifndef PRINT_H_
+/*
+#include "print.h"
+#define PROGRESS_PRINT_H
+#define PROGRESS_IMPLEMENTATION
+#include "progress.h"
+ */
 #error "Include print.h before including progress.h"
 #endif /* PRINT_H_ */
 #undef PROGRESS_PRINT_H
@@ -184,15 +111,14 @@ progress_bool_t progress_disable;
 
 #ifndef progress_bar
 #if !PROGRESS_PRINT_H
-/** @ingroup progress_customizable
- * @brief The "printing" function called by progress monitor.
- * @remark Overridable before including @ref progress.h.
- */
+/* Overridable before including progress.h. */
 #define progress_bar(pct, msg)         \
 	printf("\r%s %d%%", msg, pct); \
 	fflush(stdout);
 #endif /* progress_bar is a function in print.h */
 #endif /* progress_bar */
+
+/* End of documentation */
 
 #ifdef _MSC_VER
 #define P_THREAD_LOCAL __declspec(thread)
@@ -283,7 +209,7 @@ static p_monitor_t p_monitor(void *arg)
 	return P_SUCCESS;
 }
 
-int progress_start(size_t total, int threads, const char *message)
+progress_bool_t progress_start(size_t total, int threads, const char *message)
 {
 	if (progress_disable)
 		return 1;
