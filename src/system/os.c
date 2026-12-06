@@ -9,7 +9,9 @@
 #define tentry_r 0
 #define thread_t uintptr_t
 #else
+#ifndef _GNU_SOURCE
 #define _GNU_SOURCE
+#endif
 #include <fcntl.h>
 #include <dlfcn.h>
 #include <pthread.h>
