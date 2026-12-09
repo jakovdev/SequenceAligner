@@ -21,7 +21,7 @@ static void print_matrix_group(const char *title, uhz count, uhz start)
 	}
 }
 
-static struct arg_callback list_matrices(const char *, void *)
+static struct arg_callback substitution_matrix_list(const char *, void *)
 {
 	printf("\nListing available substitution matrices\n");
 	print_matrix_group("Amino Matrices", AMINO_MAT_N, 0);
@@ -33,7 +33,7 @@ ARGUMENT(list_matrices) = {
 	.opt = 'l',
 	.lopt = "list-matrices",
 	.help = "List available substitution matrices",
-	.parse_callback = list_matrices,
+	.parse_callback = substitution_matrix_list,
 	.help_order = ARG_ORDER_FIRST,
 };
 
@@ -59,7 +59,7 @@ static void print_matrix(void)
 	pinfom("Matrix: %s", selected);
 }
 
-ARG_EXTERN(output_path);
+ARGS_EXTERN(output_path);
 
 ARGUMENT(substitution_matrix) = {
 	.opt = 'm',
@@ -70,6 +70,6 @@ ARGUMENT(substitution_matrix) = {
 	.arg_req = ARG_REQUIRED,
 	.parse_callback = parse_matrix,
 	.action_callback = print_matrix,
-	.action_order = ARG_ORDER_AFTER(ARG(output_path)),
-	.help_order = ARG_ORDER_AFTER(ARG(output_path)),
+	.action_order = ARG_ORDER_AFTER(&output_path),
+	.help_order = ARG_ORDER_AFTER(&output_path),
 };

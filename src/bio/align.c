@@ -113,9 +113,6 @@ static void print_align(void)
 	pinfom("Method: %s", ALIGN->name);
 }
 
-ARG_EXTERN(substitution_matrix);
-ARG_EXTERN(gap_penalty);
-
 static char help[512];
 
 [[gnu::constructor]]
@@ -129,7 +126,9 @@ static void build_help_strings(void)
 	}
 }
 
-ARGUMENT(align) = {
+ARGS_EXTERN(substitution_matrix, gap_penalty);
+
+ARGUMENT(align_method) = {
 	.opt = 'a',
 	.lopt = "align",
 	.help = help,
@@ -139,13 +138,13 @@ ARGUMENT(align) = {
 	.parse_callback = parse_align,
 	.validate_callback = validate_align,
 	.validate_phase = ARG_CALLBACK_IF_SET,
-	.validate_order = ARG_ORDER_AFTER(ARG(gap_penalty)),
+	.validate_order = ARG_ORDER_AFTER(&gap_penalty),
 	.action_callback = print_align,
-	.action_order = ARG_ORDER_AFTER(ARG(substitution_matrix)),
-	.help_order = ARG_ORDER_AFTER(ARG(substitution_matrix)),
+	.action_order = ARG_ORDER_AFTER(&substitution_matrix),
+	.help_order = ARG_ORDER_AFTER(&substitution_matrix),
 };
 
-ARG_PARSE_L(parse_gap_value, 10, shz, -(shz), (val < 0 || val > SHZ_MAX),
+ARG_PARSE_L(parse_gap_value, 10, shz, -(shz), 0 <= val && val <= SHZ_MAX,
 	    "Gap values must be positive integers")
 
 static struct arg_callback validate_gap_pen(void)
@@ -170,8 +169,7 @@ static void print_gap_value(void)
 		pinfom("Gap open: %d, extend: %d", GAP_OPN, GAP_EXT);
 }
 
-ARG_DECLARE(gap_open);
-ARG_DECLARE(gap_extend);
+ARGS_DECLARE(gap_open, gap_extend);
 
 ARGUMENT(gap_penalty) = {
 	.opt = 'p',
@@ -184,12 +182,12 @@ ARGUMENT(gap_penalty) = {
 	.parse_callback = parse_gap_value,
 	.validate_callback = validate_gap_pen,
 	.validate_phase = ARG_CALLBACK_IF_SET,
-	.validate_order = ARG_ORDER_AFTER(ARG(gap_open)),
+	.validate_order = ARG_ORDER_AFTER(&gap_open),
 	.action_callback = print_gap_value,
-	.action_order = ARG_ORDER_AFTER(ARG(align)),
-	.help_order = ARG_ORDER_AFTER(ARG(align)),
-	ARG_DEPENDS(ARG_RELATION_PARSE, ARG(align)),
-	ARG_CONFLICTS(ARG_RELATION_PARSE, ARG(gap_open), ARG(gap_extend)),
+	.action_order = ARG_ORDER_AFTER(&align_method),
+	.help_order = ARG_ORDER_AFTER(&align_method),
+	ARG_DEPENDS(&align_method),
+	ARG_CONFLICTS(&gap_open, &gap_extend),
 };
 
 ARGUMENT(gap_open) = {
@@ -203,10 +201,10 @@ ARGUMENT(gap_open) = {
 	.parse_callback = parse_gap_value,
 	.validate_callback = validate_gap_affine,
 	.validate_phase = ARG_CALLBACK_IF_SET,
-	.validate_order = ARG_ORDER_AFTER(ARG(substitution_matrix)),
-	.help_order = ARG_ORDER_AFTER(ARG(gap_penalty)),
-	ARG_DEPENDS(ARG_RELATION_PARSE, ARG(align)),
-	ARG_CONFLICTS(ARG_RELATION_PARSE, ARG(gap_penalty)),
+	.validate_order = ARG_ORDER_AFTER(&substitution_matrix),
+	.help_order = ARG_ORDER_AFTER(&gap_penalty),
+	ARG_DEPENDS(&align_method),
+	ARG_CONFLICTS(&gap_penalty),
 };
 
 ARGUMENT(gap_extend) = {
@@ -218,6 +216,6 @@ ARGUMENT(gap_extend) = {
 	.arg_req = ARG_REQUIRED,
 	.dest = &GAP_EXT,
 	.parse_callback = parse_gap_value,
-	ARG_DEPENDS(ARG_RELATION_PARSE, ARG(align)),
-	ARG_CONFLICTS(ARG_RELATION_PARSE, ARG(gap_penalty)),
+	ARG_DEPENDS(&align_method),
+	ARG_CONFLICTS(&gap_penalty),
 };

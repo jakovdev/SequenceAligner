@@ -10,12 +10,12 @@
 #include "util/benchmark.h"
 #include "util/macros.h"
 
-static bool disable_write;
+static bool disable_output;
 static const char *OUTPUT_PATH;
 
 bool output_load(struct output *out, struct input in)
 {
-	if (disable_write)
+	if (disable_output)
 		return true;
 
 	psection("Preparing Similarity Matrix");
@@ -55,7 +55,7 @@ bool output_load(struct output *out, struct input in)
 
 void output_fill(struct output out, const shz *cols, usz col)
 {
-	if (disable_write)
+	if (disable_output)
 		return;
 
 	if (!out.matrix || col >= out.dim)
@@ -73,7 +73,7 @@ void output_fill(struct output out, const shz *cols, usz col)
 
 bool output_flush(struct output out, struct input in)
 {
-	if (disable_write)
+	if (disable_output)
 		return true;
 
 	psection("Writing Similarity Matrix");
@@ -102,19 +102,19 @@ void output_free(struct output *out)
 	memset(out, 0, sizeof(*out));
 }
 
-ARG_EXTERN(disable_cuda);
+ARGS_EXTERN(disable_cuda, input_path);
 
 ARGUMENT(disable_write) = {
 	.opt = 'W',
 	.lopt = "no-write",
 	.help = "Disable writing to output file",
-	.set = &disable_write,
-	.help_order = ARG_ORDER_AFTER(ARG(disable_cuda)),
+	.set = &disable_output,
+	.help_order = ARG_ORDER_AFTER(&disable_cuda),
 };
 
 static void print_output_path(void)
 {
-	if (disable_write)
+	if (disable_output)
 		pwarnm("Output: Ignored");
 	else
 		pinfom("Output: %s", file_name(OUTPUT_PATH));
@@ -122,7 +122,7 @@ static void print_output_path(void)
 
 static struct arg_callback validate_output_path(void)
 {
-	if (disable_write)
+	if (disable_output)
 		return ARG_VALID();
 
 	if (path_file_exists(OUTPUT_PATH)) {
@@ -143,8 +143,6 @@ static struct arg_callback validate_output_path(void)
 	return ARG_VALID();
 }
 
-ARG_EXTERN(input_path);
-
 ARGUMENT(output_path) = {
 	.opt = 'o',
 	.lopt = "output",
@@ -156,10 +154,10 @@ ARGUMENT(output_path) = {
 	.parse_callback = parse_path,
 	.validate_callback = validate_output_path,
 	.validate_phase = ARG_CALLBACK_IF_SET,
-	.validate_order = ARG_ORDER_AFTER(ARG(input_path)),
+	.validate_order = ARG_ORDER_AFTER(&input_path),
 	.action_callback = print_output_path,
 	.action_phase = ARG_CALLBACK_IF_SET,
-	.action_order = ARG_ORDER_AFTER(ARG(input_path)),
-	.help_order = ARG_ORDER_AFTER(ARG(input_path)),
-	ARG_CONFLICTS(ARG_RELATION_PARSE, ARG(disable_write)),
+	.action_order = ARG_ORDER_AFTER(&input_path),
+	.help_order = ARG_ORDER_AFTER(&input_path),
+	ARG_CONFLICTS(&disable_write),
 };

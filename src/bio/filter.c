@@ -118,7 +118,7 @@ bool filter(struct input *in)
 	return true;
 }
 
-ARG_PARSE_F(parse_filter, float, , (val < 0.0f || val > 1.0f),
+ARG_PARSE_F(parse_filter, float, , 0.0f <= val && val <= 1.0f,
 	    "Filter threshold must be between 0.0 and 1.0")
 
 static void print_filter(void)
@@ -129,8 +129,7 @@ static void print_filter(void)
 		pwarnm("Filter: Ignored");
 }
 
-ARG_EXTERN(gap_penalty);
-ARG_EXTERN(list_matrices);
+ARGS_EXTERN(gap_penalty, list_matrices);
 
 ARGUMENT(filter_threshold) = {
 	.opt = 'f',
@@ -142,6 +141,6 @@ ARGUMENT(filter_threshold) = {
 	.parse_callback = parse_filter,
 	.action_callback = print_filter,
 	.action_phase = ARG_CALLBACK_IF_SET,
-	.action_order = ARG_ORDER_AFTER(ARG(gap_penalty)),
-	.help_order = ARG_ORDER_AFTER(ARG(list_matrices)),
+	.action_order = ARG_ORDER_AFTER(&gap_penalty),
+	.help_order = ARG_ORDER_AFTER(&list_matrices),
 };

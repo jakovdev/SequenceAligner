@@ -489,7 +489,7 @@ struct arg_callback parse_path(const char *str, void *dest)
 
 int THREAD_NUM;
 
-ARG_PARSE_UL(parse_threads, 10, int, (int), val > 1024, "Invalid thread count")
+ARG_PARSE_UL(parse_threads, 10, int, (int), val <= 1024, "Invalid thread count")
 
 static struct arg_callback validate_threads(void)
 {
@@ -565,8 +565,7 @@ static void print_threads(void)
 	pinfol("CPU Threads: %d", THREAD_NUM);
 }
 
-ARG_EXTERN(disable_cuda);
-ARG_EXTERN(benchmark);
+ARGS_EXTERN(disable_cuda, benchmark);
 
 ARGUMENT(threads) = {
 	.opt = 'T',
@@ -578,6 +577,6 @@ ARGUMENT(threads) = {
 	.parse_callback = parse_threads,
 	.validate_callback = validate_threads,
 	.action_callback = print_threads,
-	.action_order = ARG_ORDER_AFTER(ARG(disable_cuda)),
-	.help_order = ARG_ORDER_AFTER(ARG(benchmark)),
+	.action_order = ARG_ORDER_AFTER(&disable_cuda),
+	.help_order = ARG_ORDER_AFTER(&benchmark),
 };

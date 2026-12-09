@@ -3,35 +3,36 @@
 
 #include <args.h>
 
-ARG_EXTERN(disable_progress);
-ARGUMENT(print_nodetail) = {
+ARGS_EXTERN(disable_progress);
+
+ARGUMENT(disable_detail) = {
 	.set = &print_nodetail,
 	.help = "Disable detailed printing",
 	.lopt = "no-detail",
 	.opt = 'D',
-	.help_order = ARG_ORDER_AFTER(ARG(disable_progress)),
+	.help_order = ARG_ORDER_AFTER(&disable_progress),
 };
 
-ARGUMENT(print_force) = {
+ARGUMENT(force) = {
 	.set = &print_force,
 	.help = "Force proceed without user prompts (for CI)",
 	.lopt = "force-proceed",
 	.opt = 'F',
-	.help_order = ARG_ORDER_AFTER(ARG(print_nodetail)),
+	.help_order = ARG_ORDER_AFTER(&disable_detail),
 };
 
-ARGUMENT(print_quiet) = {
+ARGUMENT(quiet) = {
 	.set = &print_quiet,
 	.help = "Suppress all non-error printing",
 	.lopt = "quiet",
 	.opt = 'Q',
-	.help_order = ARG_ORDER_AFTER(ARG(print_force)),
+	.help_order = ARG_ORDER_AFTER(&force),
 };
 
-ARGUMENT(print_verbose) = {
+ARGUMENT(verbose) = {
 	.set = &print_verbose,
 	.help = "Enable verbose printing",
 	.lopt = "verbose",
 	.opt = 'V',
-	.help_order = ARG_ORDER_AFTER(ARG(print_quiet)),
+	.help_order = ARG_ORDER_AFTER(&quiet),
 };

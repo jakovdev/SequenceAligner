@@ -326,9 +326,7 @@ static void print_cuda_enabled(void)
 	pinfom("CUDA: Enabled");
 }
 
-ARG_EXTERN(align);
-ARG_EXTERN(compression);
-ARG_EXTERN(threads);
+ARGS_EXTERN(align_method, compression, threads);
 
 ARGUMENT(disable_cuda) = {
 	.opt = 'C',
@@ -337,9 +335,9 @@ ARGUMENT(disable_cuda) = {
 	.set = &cuda_disable,
 	.validate_callback = cuda_init,
 	.validate_phase = ARG_CALLBACK_IF_UNSET,
-	.validate_order = ARG_ORDER_AFTER(ARG(align)),
+	.validate_order = ARG_ORDER_AFTER(&align_method),
 	.action_callback = print_cuda_enabled,
 	.action_phase = ARG_CALLBACK_IF_UNSET,
-	.action_order = ARG_ORDER_AFTER(ARG(compression)),
-	.help_order = ARG_ORDER_AFTER(ARG(threads)),
+	.action_order = ARG_ORDER_AFTER(&compression),
+	.help_order = ARG_ORDER_AFTER(&threads),
 };

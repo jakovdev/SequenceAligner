@@ -13,7 +13,7 @@
 
 constexpr usz H5_MAX_CHUNK_SIZE = 4 * KiB;
 constexpr usz H5_MIN_CHUNK_SIZE = 1 * KiB / 4;
-unsigned int COMPRESSION;
+unsigned COMPRESSION;
 
 static bool hdf5_ext(const char *path)
 {
@@ -242,7 +242,7 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 }
 WRITER_REGISTER(hdf5, write_hdf5);
 
-ARG_PARSE_UL(parse_compression, 10, unsigned int, (unsigned int), val > 9,
+ARG_PARSE_UL(parse_compression, 10, unsigned, (unsigned), val <= 9,
 	     "Compression level must be between 0-9")
 
 static void print_compression(void)
@@ -250,8 +250,7 @@ static void print_compression(void)
 	pinfom("Compression: %u", COMPRESSION);
 }
 
-ARG_EXTERN(filter_threshold);
-ARG_EXTERN(output_path);
+ARGS_EXTERN(filter_threshold, output_path);
 
 ARGUMENT(compression) = {
 	.opt = 'z',
@@ -263,9 +262,9 @@ ARGUMENT(compression) = {
 	.parse_callback = parse_compression,
 	.action_callback = print_compression,
 	.action_phase = ARG_CALLBACK_IF_SET,
-	.action_order = ARG_ORDER_AFTER(ARG(filter_threshold)),
-	.help_order = ARG_ORDER_AFTER(ARG(filter_threshold)),
-	ARG_DEPENDS(ARG_RELATION_PARSE, ARG(output_path)),
+	.action_order = ARG_ORDER_AFTER(&filter_threshold),
+	.help_order = ARG_ORDER_AFTER(&filter_threshold),
+	ARG_DEPENDS(&output_path),
 };
 
 #ifdef MINGW_LIBSZ
