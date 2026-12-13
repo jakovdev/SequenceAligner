@@ -190,6 +190,7 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 		uhz end = min(off + chunk_size, dim);
 		for (uhz i = off; i < end; i++) {
 			usz row = dim * (i - off);
+			buf[row + i] = 0;
 			for (uhz j = i + 1; j < dim; j++)
 				buf[row + j] = out.matrix[tridx(i, j)];
 			for (uhz j = 0; j < i; j++) {
