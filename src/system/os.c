@@ -5,9 +5,19 @@
 #include <process.h>
 #include <windef.h>
 #include <winbase.h>
-#define tentry_t unsigned __stdcall
-#define tentry_r 0
-#define thread_t uintptr_t
+typedef HANDLE pthread_t;
+typedef CRITICAL_SECTION pthread_mutex_t;
+typedef CONDITION_VARIABLE pthread_cond_t;
+#define THREAD_RET unsigned __stdcall
+#define pthread_mutex_init(m, _) InitializeCriticalSection(m)
+#define pthread_mutex_lock(m) EnterCriticalSection(m)
+#define pthread_mutex_unlock(m) LeaveCriticalSection(m)
+#define pthread_mutex_destroy(m) DeleteCriticalSection(m)
+#define pthread_cond_init(c, _) InitializeConditionVariable(c)
+#define pthread_cond_wait(c, m) SleepConditionVariableCS(c, m, INFINITE)
+#define pthread_cond_signal(c) WakeConditionVariable(c)
+#define pthread_cond_broadcast(c) WakeAllConditionVariable(c)
+#define pthread_cond_destroy(c)
 #else
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -21,9 +31,7 @@
 #include <sys/sysinfo.h>
 #include <time.h>
 #include <unistd.h>
-#define tentry_t void *
-#define tentry_r nullptr
-#define thread_t pthread_t
+#define THREAD_RET void *
 #ifndef PATH_MAX
 #define PATH_MAX _POSIX_PATH_MAX
 #endif
@@ -500,15 +508,75 @@ struct arg_callback parse_path(const char *str, void *dest)
 	return ARG_VALID();
 }
 
+ARG_PARSE_UL(parse_threads, 10, int, (int), val <= 1024, "Invalid thread count")
+
 int THREAD_NUM;
 
-ARG_PARSE_UL(parse_threads, 10, int, (int), val <= 1024, "Invalid thread count")
+static struct {
+	pthread_t *threads;
+	pthread_mutex_t mutex;
+	pthread_cond_t work;
+	pthread_cond_t done;
+	uhz count;
+	uhz pending;
+	void (*fn)(void *);
+	void *arg;
+	uhz generation;
+	bool stop;
+} pool;
+
+static void cleanup_threads(void)
+{
+	pthread_mutex_lock(&pool.mutex);
+	pool.stop = true;
+	pthread_cond_broadcast(&pool.work);
+	pthread_mutex_unlock(&pool.mutex);
+
+	for (uhz i = 0; i < pool.count; i++) {
+#ifdef _WIN32
+		WaitForSingleObject(pool.threads[i], INFINITE);
+		CloseHandle(pool.threads[i]);
+#else
+		pthread_join(pool.threads[i], NULL);
+#endif
+	}
+
+	free(pool.threads);
+	pool.threads = NULL;
+	pool.count = 0;
+	pthread_cond_destroy(&pool.done);
+	pthread_cond_destroy(&pool.work);
+	pthread_mutex_destroy(&pool.mutex);
+}
+
+static THREAD_RET worker(void *)
+{
+	uhz generation = 0;
+	while (true) {
+		pthread_mutex_lock(&pool.mutex);
+		while (!pool.stop && generation == pool.generation)
+			pthread_cond_wait(&pool.work, &pool.mutex);
+		if (pool.stop) {
+			pthread_mutex_unlock(&pool.mutex);
+			break;
+		}
+		generation = pool.generation;
+		void (*fn)(void *) = pool.fn;
+		void *arg = pool.arg;
+		pthread_mutex_unlock(&pool.mutex);
+		fn(arg);
+		pthread_mutex_lock(&pool.mutex);
+		if (--pool.pending == 0)
+			pthread_cond_signal(&pool.done);
+		pthread_mutex_unlock(&pool.mutex);
+	}
+	return 0;
+}
 
 static struct arg_callback validate_threads(void)
 {
 	if (THREAD_NUM > 0)
-		return ARG_VALID();
-
+		goto thread_pool;
 #ifdef _WIN32
 	int n = 0;
 	DWORD_PTR proc, sys;
@@ -528,48 +596,54 @@ static struct arg_callback validate_threads(void)
 		n = sysconf(_SC_NPROCESSORS_ONLN);
 #endif
 	THREAD_NUM = n < 1 ? 1 : n;
+thread_pool:
+	uhz count = THREAD_NUM - 1;
+	if (!count)
+		return ARG_VALID();
+
+	pool.threads = malloc(byteof(pool.threads, count));
+	if (!pool.threads)
+		return ARG_INVALID("Out of memory for thread pool");
+
+	atexit(cleanup_threads);
+	pthread_mutex_init(&pool.mutex, NULL);
+	pthread_cond_init(&pool.work, NULL);
+	pthread_cond_init(&pool.done, NULL);
+	for (uhz i = 0; i < count; i++) {
+#ifdef _WIN32
+		uintptr_t h = _beginthreadex(NULL, 0, worker, NULL, 0, NULL);
+		if (!h)
+			return ARG_INVALID("Failed to create a thread");
+		pool.threads[i] = (pthread_t)h;
+#else
+		if (pthread_create(&pool.threads[i], NULL, worker, NULL) != 0)
+			return ARG_INVALID("Failed to create a thread");
+#endif
+		pool.count++;
+	}
+
 	return ARG_VALID();
-}
-
-struct thread {
-	void (*fn)(void *);
-	void *arg;
-};
-
-static tentry_t tentry(void *p)
-{
-	struct thread *t = p;
-	t->fn(t->arg);
-	return tentry_r;
 }
 
 bool parallelize(void (*fn)(void *), void *arg)
 {
-	thread_t *ths = malloc(byteof(ths, THREAD_NUM));
-	if (!ths)
-		return false;
-	struct thread t = { fn, arg };
-	int spawned = 0;
-	for (int i = 1; i < THREAD_NUM; i++) {
-#ifdef _WIN32
-		thread_t h = _beginthreadex(nullptr, 0, tentry, &t, 0, nullptr);
-		if (h)
-			ths[spawned++] = h;
-#else
-		if (pthread_create(&ths[spawned], nullptr, tentry, &t) == 0)
-			spawned++;
-#endif
+	if (!pool.count) {
+		fn(arg);
+		return true;
 	}
+
+	pthread_mutex_lock(&pool.mutex);
+	pool.fn = fn;
+	pool.arg = arg;
+	pool.pending = pool.count;
+	pool.generation++;
+	pthread_cond_broadcast(&pool.work);
+	pthread_mutex_unlock(&pool.mutex);
 	fn(arg);
-	for (int i = 0; i < spawned; i++) {
-#ifdef _WIN32
-		WaitForSingleObject((HANDLE)ths[i], INFINITE);
-		CloseHandle((HANDLE)ths[i]);
-#else
-		pthread_join(ths[i], nullptr);
-#endif
-	}
-	free(ths);
+	pthread_mutex_lock(&pool.mutex);
+	while (pool.pending)
+		pthread_cond_wait(&pool.done, &pool.mutex);
+	pthread_mutex_unlock(&pool.mutex);
 	return true;
 }
 
