@@ -85,6 +85,7 @@ bool filter(struct input *in)
 	progress_start(num - 1, THREAD_NUM, "Filtering sequences");
 	bench_filter_start();
 	if (!parallelize(filter_worker, &t)) {
+		free(states);
 		perr("Out of memory during sequence filtering");
 		return false;
 	}
