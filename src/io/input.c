@@ -1,6 +1,7 @@
 #include "io/input.h"
 
 #include <args.h>
+#include <limits.h>
 #include <print.h>
 #include <string.h>
 
@@ -9,6 +10,8 @@
 #include "system/os.h"
 #include "util/benchmark.h"
 #include "util/macros.h"
+
+constexpr usz INPUT_META_ICAP = 4 * KiB;
 
 static const char *INPUT_PATH;
 bool filter(struct input *);
@@ -26,9 +29,64 @@ void input_free(struct input *in)
 	memset(in, 0, sizeof(*in));
 }
 
+void reader_table(u8 table[static UINT8_MAX + 1])
+{
+	for (uhz i = 0; i <= UINT8_MAX; i++) {
+		u8 c = i >= 'a' && i <= 'z' ? i - 'a' + 'A' : i;
+		if (c == '\r' || c == '\n' || c == ' ')
+			table[i] = CH_SKIP;
+		else if (!c || c > SCHAR_MAX)
+			table[i] = CH_CORRUPT;
+		else if (c < CH_LETTER || SEQ_LUT[c] < 0)
+			table[i] = CH_BAD;
+		else
+			table[i] = c;
+	}
+}
+
+bool reader_push(struct input *in, uhz len)
+{
+	uhz n = in->num;
+	if (!len) {
+		perr("Sequence #%u is empty", n + 1);
+		return false;
+	}
+	if (!sequence_length_limit(len)) {
+		perr("Sequence #%u exceeds length limits", n + 1);
+		return false;
+	}
+
+	usz off = 0;
+	if (n)
+		off = (usz)in->meta[n - 1].off + in->meta[n - 1].len + 1;
+	if (off + len + 1 > UHZ_MAX) {
+		perr("Length overflow after %u sequences", n + 1);
+		return false;
+	}
+
+	if (n < INPUT_META_ICAP ? !n : !(n & (n - 1))) {
+		usz cap = n ? n * 2 : INPUT_META_ICAP;
+		struct meta *m = alloc_cl(byteof(m, cap));
+		if (!m) {
+			perr("Out of memory for %u sequences", n + 1);
+			return false;
+		}
+		if (n)
+			memcpy(m, in->meta, byteof(m, n));
+		free_al(in->meta);
+		in->meta = m;
+	}
+
+	in->meta[n] = (struct meta){ .off = (uhz)off, .len = len };
+	in->num = n + 1;
+	in->max = max(in->max, len);
+	return true;
+}
+
 bool input_load(struct input *in)
 {
 	bench_input_start();
+	input_free(in);
 	const char *path = INPUT_PATH;
 	const char *name = file_name(path);
 	const char *dot = strrchr(name, '.');
@@ -51,6 +109,7 @@ bool input_load(struct input *in)
 			goto reader_success;
 		case READER_ERROR:
 			free_al(file);
+			input_free(in);
 			return false;
 		}
 	}
@@ -59,30 +118,18 @@ bool input_load(struct input *in)
 	perr("Unsupported input file format: %s", name);
 	return false;
 reader_success:
-	uhz num = in->num;
-	if (num < SEQ_N_MIN) {
-		perr("Not enough sequences: %u (min: %u)", num, SEQ_N_MIN);
-		return false;
-	}
-
-	struct meta *meta = alloc_cl(byteof(meta, num));
-	if (!meta) {
-		perr("Out of memory for %u sequences", num);
-		return false;
-	}
-
 	in->seqs = file;
-	const void *p = file;
-	for (uhz i = 0; i < num; i++) {
-		uhz len = strlen(p);
-		meta[i] = (struct meta){ .off = p - file, .len = len };
-		p += len + 1;
+	if (in->num < SEQ_N_MIN) {
+		perr("Not enough sequences: %u (min: %u)", in->num, SEQ_N_MIN);
+		input_free(in);
+		return false;
 	}
-	in->meta = meta;
 
 	bench_input_end();
-	if (!filter(in))
+	if (!filter(in)) {
+		input_free(in);
 		return false;
+	}
 
 	uhz sum = in->meta[in->num - 1].off + in->meta[in->num - 1].len + 1;
 	float average_length = (float)sum / (float)in->num - 1.0f;

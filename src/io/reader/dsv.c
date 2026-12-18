@@ -1,13 +1,10 @@
 #include "io/reader.h"
 
-#include <ctype.h>
-#include <limits.h>
 #include <print.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
-#include "bio/method.h"
 #include "util/benchmark.h"
 #include "util/macros.h"
 
@@ -23,57 +20,20 @@ static const char *KEYS[] = {
 	"amino",    "peptide", "chain",	  nullptr,
 };
 
-static const u8 *dsv_field(const u8 **cur, const u8 *end, u8 delim, uhz *flen)
+static const u8 *dsv_skip(const u8 table[static UINT8_MAX + 1], const u8 *p,
+			  const u8 *end)
 {
-	const u8 *p = *cur;
-	const u8 *start = p;
 	bool quoted = false;
-	while (p < end) {
-		if (*p == '"') {
-			if (quoted && p + 1 < end && p[1] == '"') {
-				p += 2;
-				continue;
-			}
-			quoted = !quoted;
-			p++;
+	for (; p < end; p++) {
+		u8 c = table[*p];
+		if (c - 3u > 1u)
 			continue;
-		}
-		if (!quoted && (*p == delim || *p == '\n' || *p == '\r'))
-			break;
-		p++;
-	}
-
-	uhz len = p - start;
-	if (len >= 2 && *start == '"' && start[len - 1] == '"') {
-		len -= 2;
-		start++;
-	}
-	*flen = len;
-	if (p < end && *p == delim)
-		p++;
-	*cur = p;
-	return start;
-}
-
-static uhz dsv_cols(const u8 *p, const u8 *end, u8 delim)
-{
-	uhz count = 1;
-	bool quoted = false;
-	while (p < end) {
-		if (*p == '"') {
-			if (quoted && p + 1 < end && p[1] == '"') {
-				p += 2;
-				continue;
-			}
+		if (c == CH_QUOTE)
 			quoted = !quoted;
-		} else if (*p == delim && !quoted) {
-			count++;
-		}
-		if (!quoted && (*p == '\n' || *p == '\r'))
+		else if (!quoted)
 			break;
-		p++;
 	}
-	return count;
+	return p;
 }
 
 static enum reader_result read_dsv(struct reader r, struct input *in)
@@ -89,29 +49,50 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 
 	pverbl("Using DSV reader");
 	const u8 *p = r.file;
+	const u8 *end = r.fend;
 	const u8 *header_line = p;
 	u8 delim = pair->delimiter;
-	uhz cols = dsv_cols(p, r.fend, delim);
 
-	const char **headers = malloc(byteof(headers, cols + 1));
+	u8 table[UINT8_MAX + 1];
+	reader_table(table);
+	table[delim] = table['\n'] = table['\r'] = CH_END;
+	table['"'] = CH_QUOTE;
+
+	uhz cols = 1;
+	const u8 *q = dsv_skip(table, p, end);
+	while (q < end && *q == delim) {
+		cols++;
+		q = dsv_skip(table, q + 1, end);
+	}
+	usz line = q - p;
+
+	const char **headers = malloc(byteof(headers, cols + 1) + line + cols);
 	if (!headers) {
 		perr("Out of memory during DSV parsing");
 		return READER_ERROR;
 	}
+	char *buf = (char *)(headers + cols + 1);
 
-	u8 *hw;
 	for (uhz col = 0; col < cols; col++) {
-		uhz flen;
-		hw = (u8 *)dsv_field(&p, r.fend, delim, &flen);
+		q = dsv_skip(table, p, end);
+		const u8 *s = p;
+		uhz flen = q - s;
+		if (flen >= 2 && *s == '"' && q[-1] == '"') {
+			s++;
+			flen -= 2;
+		}
 		if (!flen) {
 			free(headers);
 			perr("First row has empty column");
 			return READER_ERROR;
 		}
-		hw[flen] = '\0';
-		headers[col] = (const char *)hw;
+		memcpy(buf, s, flen);
+		buf[flen] = '\0';
+		headers[col] = buf;
+		buf += flen + 1;
+		p = q + (q < end && *q == delim);
 	}
-	while (p < r.fend && (*p == '\n' || *p == '\r'))
+	while (p < end && (*p == '\n' || *p == '\r'))
 		p++;
 
 	uhz seq_col = UHZ_MAX;
@@ -136,86 +117,66 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 		}
 		bench_input_start();
 	}
-
-	for (uhz i = 0; i < cols - 1; i++) {
-		hw = (u8 *)headers[i];
-		hw[strlen(headers[i])] = delim;
-	}
-	hw = (u8 *)headers[cols - 1];
-	hw[strlen(headers[cols - 1])] = '\n';
 	free(headers);
 
-	uhz num = 0;
-	uhz max = 0;
-	usz sum = 0;
 	u8 *w = r.file;
-	while (p < r.fend) {
-		while (p < r.fend && (*p == '\n' || *p == '\r'))
-			p++;
-		if (p >= r.fend)
-			break;
-
-		num++;
-		uhz flen = 0;
+	while (p < end) {
+		uhz num = in->num + 1;
 		for (uhz col = 0; col < seq_col; col++) {
-			dsv_field(&p, r.fend, delim, &flen);
-			if (p >= r.fend || *p == '\n' || *p == '\r') {
+			p = dsv_skip(table, p, end);
+			if (p >= end || *p != delim) {
 				perr("DSV row #%u has no sequence column", num);
 				return READER_ERROR;
 			}
-		}
-		const u8 *field = dsv_field(&p, r.fend, delim, &flen);
-		if (!flen) {
-			perr("Sequence #%u is empty", num);
-			return READER_ERROR;
+			p++;
 		}
 
-		uhz slen = 0;
-		for (uhz i = 0; i < flen; i++) {
-			u8 c = toupper(field[i]);
-			if (c == '\r' || c == '\n' || c == ' ' || c == '"')
+		u8 *seq = w;
+		bool quoted = false;
+		for (; p < end; p++) {
+			u8 c = table[*p];
+			if (__builtin_expect(c >= CH_LETTER, 1)) {
+				*w++ = c;
 				continue;
-			if (c == '\0' || c > SCHAR_MAX) {
-				perr("Sequence #%u is corrupted", num);
-				return READER_ERROR;
 			}
-			if (SEQ_LUT[c] < 0) {
+			if (c == CH_SKIP)
+				continue;
+			if (c == CH_QUOTE) {
+				quoted = !quoted;
+				continue;
+			}
+			if (c == CH_END) {
+				if (!quoted)
+					break;
+				if (*p == '\n' || *p == '\r')
+					continue;
+				c = CH_BAD;
+			}
+			if (c == CH_BAD)
 				perr("Sequence #%u is invalid", num);
-				return READER_ERROR;
-			}
-			*w++ = c;
-			slen++;
-		}
-		if (!slen) {
-			perr("Sequence #%u is empty", num);
+			else
+				perr("Sequence #%u is corrupted", num);
 			return READER_ERROR;
 		}
-		if (!sequence_length_limit(slen)) {
-			perr("Sequence #%u exceeds length limits", num);
-			return READER_ERROR;
-		}
-		if (sum + slen + 1 > UHZ_MAX) {
-			perr("Length overflow after %u sequences", num);
-			return READER_ERROR;
-		}
-		max = max(max, slen);
-		sum += slen + 1;
-		*w++ = '\0';
 
 		for (uhz i = seq_col + 1; i < cols; i++) {
-			if (p >= r.fend || *p == '\n' || *p == '\r') {
+			if (p >= end || *p != delim) {
 				perr("DSV row #%u has too few columns", num);
 				return READER_ERROR;
 			}
-			dsv_field(&p, r.fend, delim, &flen);
+			p = dsv_skip(table, p + 1, end);
 		}
-		if (p < r.fend && *p != '\n' && *p != '\r') {
+		if (p < end && *p == delim) {
 			perr("DSV row #%u has too many columns", num);
 			return READER_ERROR;
 		}
+
+		while (p < end && (*p == '\n' || *p == '\r'))
+			p++;
+		if (!reader_push(in, (uhz)(w - seq)))
+			return READER_ERROR;
+		*w++ = '\0';
 	}
-	in->max = max;
-	in->num = num;
 	pverb("DSV parsing finished successfuly");
 	return READER_SUCCESS;
 }
