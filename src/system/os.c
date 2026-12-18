@@ -182,22 +182,27 @@ void *copy_file(const char *path, void **end, usz alignment)
 		return nullptr;
 	}
 
-	void *buf = alloc_al(alignment, st.QuadPart);
+	usz size = st.QuadPart;
+	void *buf = alloc_al(alignment, size + 1);
 	if (!buf) {
 		perr("Out of memory for file: %s", file_name(path));
 		CloseHandle(fd);
 		return nullptr;
 	}
 
-	DWORD got;
-	if (!ReadFile(fd, buf, st.QuadPart, &got, NULL) || got != st.QuadPart) {
-		perr("Could not read file: %s", file_name(path));
-		free_al(buf);
-		CloseHandle(fd);
-		return nullptr;
+	for (usz done = 0; done < size;) {
+		DWORD got = 0;
+		DWORD want = (DWORD)min(size - done, (usz)1 << 30);
+		if (!ReadFile(fd, buf + done, want, &got, NULL) || !got) {
+			perr("Could not read file: %s", file_name(path));
+			free_al(buf);
+			CloseHandle(fd);
+			return nullptr;
+		}
+		done += got;
 	}
 	CloseHandle(fd);
-	*end = buf + st.QuadPart;
+	*end = buf + size;
 #else
 	int fd = open(path, O_RDONLY);
 	if (fd < 0) {
@@ -212,21 +217,29 @@ void *copy_file(const char *path, void **end, usz alignment)
 		return nullptr;
 	}
 
-	void *buf = alloc_al(alignment, st.st_size);
+	usz size = st.st_size;
+	void *buf = alloc_al(alignment, size + 1);
 	if (!buf) {
 		perr("Out of memory for file: %s", file_name(path));
 		close(fd);
 		return nullptr;
 	}
 
-	if (pread(fd, buf, st.st_size, 0) != st.st_size) {
-		perr("Could not read file: %s", file_name(path));
-		free_al(buf);
-		close(fd);
-		return nullptr;
+	posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
+	for (usz done = 0; done < size;) {
+		ssize_t got = pread(fd, buf + done, size - done, done);
+		if (got < 0 && errno == EINTR)
+			continue;
+		if (got <= 0) {
+			perr("Could not read file: %s", file_name(path));
+			free_al(buf);
+			close(fd);
+			return nullptr;
+		}
+		done += got;
 	}
 	close(fd);
-	*end = buf + st.st_size;
+	*end = buf + size;
 #endif
 	return buf;
 }
