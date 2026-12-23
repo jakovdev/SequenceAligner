@@ -21,10 +21,6 @@ elseif(MINGW)
   string(LENGTH "${CMAKE_INSTALL_LIBDIR}" ____unused)
   string(LENGTH "${CMAKE_CXX_IMPLICIT_INCLUDE_DIRECTORIES}" ____unused)
   list(GET CMAKE_FIND_ROOT_PATH 0 DLL_PREFIX)
-  set(libaec_USE_STATIC_LIBS TRUE)
-  find_package(libaec REQUIRED)
-  add_library(libaec::aec-shared ALIAS libaec::aec-static)
-  add_library(libaec::sz-shared ALIAS libaec::sz-static)
   set(ZLIB_USE_STATIC_LIBS ON)
   set(HDF5_USE_STATIC_LIBRARIES TRUE)
   set(HDF5_DIR "${DLL_PREFIX}/cmake/hdf5")
@@ -36,6 +32,15 @@ set(CMAKE_C_STANDARD_REQUIRED ON)
 set(CMAKE_C_EXTENSIONS ON)
 
 find_package(HDF5 REQUIRED COMPONENTS C)
+if(IS_MINGW)
+  get_target_property(_hdf5_libs hdf5-static INTERFACE_LINK_LIBRARIES)
+  list(TRANSFORM _hdf5_libs REPLACE "^\\$<LINK_ONLY:libaec::sz-shared>$"
+                                    "$<LINK_ONLY:libaec::sz-static>")
+  list(TRANSFORM _hdf5_libs REPLACE "^\\$<LINK_ONLY:libaec::aec-shared>$"
+                                    "$<LINK_ONLY:libaec::aec-static>")
+  set_property(TARGET hdf5-static PROPERTY INTERFACE_LINK_LIBRARIES
+                                           "${_hdf5_libs}")
+endif()
 
 file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.c")
 add_executable(seqalign ${SOURCES})
