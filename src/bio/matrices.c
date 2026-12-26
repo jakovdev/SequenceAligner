@@ -7,8 +7,8 @@
 
 #include "util/macros.h"
 
-shz SEQ_LUT[SEQ_LUT_SIZE];
-shz SUB_MAT[SUB_MAT_DIM][SUB_MAT_DIM];
+shz LUT[LUT_SIZE];
+shz SUB[SUB_DIM][SUB_DIM];
 
 static void print_matrix_group(const char *title, uhz count, uhz start)
 {
@@ -44,10 +44,10 @@ static struct arg_callback parse_matrix(const char *str, void *)
 	for (uhz i = 0; i < AMINO_MAT_N + NUCLEO_MAT_N; i++) {
 		if (strcasecmp(str, NAMES[i]) == 0) {
 			selected = NAMES[i];
-			uhz moff = i * SUB_MAT_DIM * SUB_MAT_DIM;
-			uhz loff = i >= AMINO_MAT_N ? SEQ_LUT_SIZE : 0;
-			memcpy(SEQ_LUT, &LUT[loff], sizeof(SEQ_LUT));
-			memcpy(SUB_MAT, &MATRICES[moff], sizeof(SUB_MAT));
+			uhz moff = i * SUB_DIM * SUB_DIM;
+			uhz loff = i >= AMINO_MAT_N ? LUT_SIZE : 0;
+			memcpy(LUT, &LUTS[loff], sizeof(LUT));
+			memcpy(SUB, &SUBS[moff], sizeof(SUB));
 			return ARG_VALID();
 		}
 	}

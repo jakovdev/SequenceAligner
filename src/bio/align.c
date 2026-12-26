@@ -4,6 +4,7 @@
 #include <print.h>
 #include <progress.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -14,18 +15,21 @@
 #include "util/benchmark.h"
 #include "util/macros.h"
 
+constexpr uhz QUERY_MIN = 32;
+constexpr uhz QUERY_MAX = 128;
+
 shz GAP_PEN;
 shz GAP_OPN;
 shz GAP_EXT;
 
-usz TABLE_SIZE;
 const struct methods *ALIGN;
 
 struct thread_align {
 	struct input in;
+	struct groups groups;
 	struct output out;
-	typeof(ALIGN->method) method;
-	usz s1s;
+	align_fn method;
+	uhz queries;
 	_Atomic bool oom;
 	alignas(64) _Atomic usz cnt;
 };
@@ -33,65 +37,136 @@ struct thread_align {
 static void align_worker(void *p)
 {
 	struct thread_align *t = p;
-	usz total = t->in.num - 1;
-	shz *s1i = alloc_cl(byteof(s1i, t->s1s));
-	shz *cols = alloc_cl(byteof(cols, t->in.num));
-	if (!s1i || !cols)
+	usz num = t->in.num;
+	usz queries = t->queries;
+	usz rows = num - 1;
+	usz blocks = (rows + queries - 1) / queries;
+	void *edge = alloc_cl(VBYTES * t->in.max * 2);
+	void *prof = alloc_cl(VBYTES * t->in.max * SUB_DIM);
+	shz *scores = alloc_cl(byteof(scores, num * queries));
+	if (!edge || !prof || !scores)
 		atomic_store_explicit(&t->oom, true, memory_order_relaxed);
 begin:
 	if (atomic_load_explicit(&t->oom, memory_order_relaxed))
-		goto out;
+		goto oom_worker;
 	usz cur = atomic_fetch_add_explicit(&t->cnt, 1, memory_order_relaxed);
-	if (cur >= total)
-		goto out;
+	if (cur >= blocks)
+		goto oom_worker;
 
-	uhz j = (uhz)(total - cur);
-	struct meta m1 = t->in.meta[j];
-	const u8 *restrict s1 = t->in.seqs + m1.off;
-	uhz l1 = m1.len;
-	for (uhz i = 0; i < l1; ++i)
-		s1i[i] = SEQ_LUT[s1[i]];
-	for (uhz i = 0; i < j; i++) {
-		struct meta m2 = t->in.meta[i];
-		const u8 *restrict s2 = t->in.seqs + m2.off;
-		cols[i] = t->method(l1, m2.len, s1i, s2);
-	}
-
-	output_fill(t->out, cols, j);
-	progress_add(j);
+	usz hi = num - cur * queries;
+	usz lo = hi > queries ? hi - queries : 1;
+	t->method(t->in, t->groups, lo, hi - lo, edge, prof, scores);
+	output_fill(t->out, scores, lo, hi, num);
+	progress_add((lo + hi - 1) * (hi - lo) / 2);
 	goto begin;
-out:
-	free_al(cols);
-	free_al(s1i);
+oom_worker:
+	free_al(scores);
+	free_al(prof);
+	free_al(edge);
 }
 
 bool align_cpu(struct input in, struct output out)
 {
-	usz alignments = alignments((usz)in.num);
-	pinfo("Performing %zu pairwise alignments", alignments);
-	progress_start(alignments, THREAD_NUM, "Aligning sequences");
+	bench_align_start();
+	bool success = false;
+	bool narrow = false;
+	if (HAVE_NARROW && ALIGN->method16 && in.max <= 8000) {
+		usz m = 0;
+		for (uhz a = 0; a < SUB_DIM; a++) {
+			for (uhz b = 0; b < SUB_DIM; b++)
+				m = max(m, (usz)llabs(SUB[a][b]));
+		}
+		usz p = ALIGN->gap == GAP_AFFINE ? max(GAP_OPN, GAP_EXT) :
+						   GAP_PEN;
+		narrow = (2 * (usz)in.max + 2) * (max(m, p) + 2 * p) <= 16000;
+	}
 
-	TABLE_SIZE = (usz)(in.max + 1) * (in.max + 1);
+	usz csize;
+	u8 *codes = sequences_encode(in, &csize);
+	if (!codes)
+		goto oom_codes;
+	in.seqs = codes;
+
+	usz num = in.num;
+	usz lanes = narrow ? LANES_N : LANES;
+	struct groups groups = {};
+	groups.lanes = (uhz)lanes;
+	groups.num = (num + lanes - 1) / lanes;
+	groups.list = calloc(groups.num, sizeof(*groups.list));
+	if (!groups.list)
+		goto oom_codes;
+
+	usz window = num / 16;
+	window = min(max(window, WINDOW_MIN), WINDOW_MAX);
+	window &= ~(lanes - 1);
+	u64 keys[WINDOW_MAX];
+	for (usz base = 0; base < num; base += window) {
+		usz n = min(num - base, window);
+		window_sort(in.meta, base, n, keys);
+		for (usz k = 0; k < n; k++) {
+			usz pos = base + k;
+			struct group *g = &groups.list[pos / lanes];
+			uhz i = (uhz)keys[k];
+			uhz len = in.meta[i].len;
+			uhz lane = g->count++;
+			g->idx[lane] = i;
+			g->len[lane] = len;
+			if (!lane || i < g->min)
+				g->min = i;
+			if (!lane)
+				g->lmin = len;
+			g->cols = len;
+		}
+	}
+
+	usz bytes = 0;
+	for (usz n = 0; n < groups.num; n++) {
+		groups.list[n].off = bytes;
+		bytes += (usz)groups.list[n].cols * lanes;
+	}
+
+	groups.letters = malloc(bytes);
+	if (!groups.letters)
+		goto oom_groups_list;
+	memset(groups.letters, SUB_DIM, bytes);
+
+	for (usz n = 0; n < groups.num; n++) {
+		const struct group *g = &groups.list[n];
+		u8 *dst = groups.letters + g->off;
+		for (uhz l = 0; l < g->count; l++) {
+			const u8 *src = in.seqs + in.meta[g->idx[l]].off;
+			for (usz c = 0; c < g->len[l]; c++)
+				dst[c * lanes + l] = src[c];
+		}
+	}
+
+	usz queries = ((usz)in.num - 1) / ((usz)THREAD_NUM * 8);
 	struct thread_align t = {
 		.in = in,
+		.groups = groups,
 		.out = out,
-		.method = ALIGN->method,
-		.s1s = TABLE_SIZE * (ALIGN->gap == GAP_AFFINE ? 3 : 1) + in.max,
+		.method = narrow ? ALIGN->method16 : ALIGN->method,
+		.queries = min(max(queries, QUERY_MIN), QUERY_MAX),
 	};
 	atomic_init(&t.oom, false);
 	atomic_init(&t.cnt, 0);
 
+	bench_align_end();
+	usz alignments = alignments((usz)in.num);
+	pinfo("Performing %zu pairwise alignments", alignments);
+	progress_start(alignments, THREAD_NUM, "Aligning sequences");
 	bench_align_start();
 	parallelize(align_worker, &t);
-	if (atomic_load(&t.oom)) {
-		progress_end(false);
-		perr("Out of memory for Sequence Alignment");
-		return false;
-	}
 	bench_align_end();
-	progress_end(true);
-	bench_align_print();
-	return true;
+	success = !atomic_load(&t.oom);
+	progress_end(success);
+	free(groups.letters);
+oom_groups_list:
+	free(groups.list);
+oom_codes:
+	free(codes);
+	success ? bench_align_print() : perr("Out of memory for Alignment");
+	return success;
 }
 
 static struct arg_callback parse_align(const char *str, void *)

@@ -3,6 +3,7 @@
 #include <args.h>
 #include <hdf5.h>
 #include <print.h>
+#include <stdatomic.h>
 #include <string.h>
 #include <strings.h>
 
@@ -12,7 +13,10 @@
 #include "util/macros.h"
 
 constexpr usz H5_MAX_CHUNK_SIZE = 4 * KiB;
-constexpr usz H5_MIN_CHUNK_SIZE = 1 * KiB / 4;
+constexpr usz H5_MIN_CHUNK_SIZE = 256;
+constexpr usz H5_SLAB_TARGET = 512 * MiB;
+constexpr usz TILE_J = 32;
+constexpr usz TILE_I = 64;
 unsigned COMPRESSION;
 
 static bool hdf5_ext(const char *path)
@@ -29,6 +33,62 @@ static bool hdf5_ext(const char *path)
 	return print_Yn("Invalid file extension, default to hdf5?"); /* TEMP */
 }
 
+struct convert {
+	const shz *tri;
+	shz *buf;
+	usz dim;
+	usz off;
+	usz end;
+	_Atomic usz next;
+};
+
+static void convert_worker(void *p)
+{
+	struct convert *c = p;
+	const shz *restrict tri = c->tri;
+	shz *restrict buf = c->buf;
+	usz dim = c->dim, off = c->off, end = c->end;
+	usz tiles = (dim + TILE_J - 1) / TILE_J;
+begin:
+	usz t = atomic_fetch_add_explicit(&c->next, 1, memory_order_relaxed);
+	if (t >= tiles)
+		return;
+	usz j0 = t * TILE_J;
+	usz j1 = min(j0 + TILE_J, dim);
+	for (usz i = off; i < end; i++) {
+		shz *row = buf + (i - off) * dim;
+		if (j0 < i) {
+			usz hi = min(j1, i);
+			memcpy(row + j0, tri + alignments(i) + j0,
+			       byteof(row, hi - j0));
+		}
+		if (i >= j0 && i < j1)
+			row[i] = 0;
+	}
+
+	usz ilim = min(end, j1 - 1);
+	for (usz ib = off; ib < ilim; ib += TILE_I) {
+		usz ie = min(ib + TILE_I, end);
+		for (usz j = max(j0, ib + 1); j < j1; j++) {
+			const shz *src = tri + alignments(j);
+			usz imax = min(ie, j);
+			shz *dst = buf + (ib - off) * dim + j;
+			for (usz i = ib; i < imax; i++, dst += dim)
+				*dst = src[i];
+		}
+	}
+	goto begin;
+}
+
+#define hids_create(name, ...)                      \
+	enum hids_##name{ __VA_ARGS__, name##num }; \
+	hid_t name[name##num] = { [0 ... name##num - 1] = H5I_INVALID_HID }
+
+#define hids_free(hid_close, name)                                      \
+	for (enum hids_##name hids_i = 0; hids_i < name##num; ++hids_i) \
+		if (name[hids_i] != H5I_INVALID_HID)                    \
+	hid_close(name[hids_i])
+
 static enum writer_result write_hdf5(struct output out, struct input in,
 				     const char *path)
 {
@@ -37,12 +97,21 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 		return WRITER_UNSUPPORTED;
 	pverbl("Using HDF5 writer");
 	bench_output_start(); /* TEMP */
+
+	enum writer_result res = WRITER_ERROR;
+	hids_create(f, floc);
+	hids_create(t, tstr);
+	hids_create(d, dseq, dmat);
+	hids_create(s, sloc, sseq, smem, smat);
+	const char **sd = nullptr;
+	shz *buf = nullptr;
+
 	hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
 	H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
 	H5Pset_alignment(fapl, H5_MAX_CHUNK_SIZE, H5_MAX_CHUNK_SIZE);
-	hid_t file_id = H5Fcreate(path, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
+	f[floc] = H5Fcreate(path, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
 	H5Pclose(fapl);
-	if (file_id < 0) {
+	if (f[floc] < 0) {
 		perr("Failed to create HDF5 file: %s", file_name(path));
 		return WRITER_ERROR;
 	}
@@ -51,195 +120,130 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 	pinfo("Writing %zu sequences to HDF5", dim);
 
 	hsize_t seq_dims[1] = { dim };
-	hid_t seq_space = H5Screate_simple(1, seq_dims, nullptr);
-	if (seq_space < 0) {
+	s[sseq] = H5Screate_simple(1, seq_dims, nullptr);
+	if (s[sseq] < 0) {
 		perr("Failed to create HDF5 dataspace for sequences");
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
-	hid_t string_type = H5Tcopy(H5T_C_S1);
-	H5Tset_size(string_type, H5T_VARIABLE);
-	hid_t sequences_id = H5Dcreate2(file_id, "/sequences", string_type,
-					seq_space, H5P_DEFAULT, H5P_DEFAULT,
-					H5P_DEFAULT);
-	if (sequences_id < 0) {
+	t[tstr] = H5Tcopy(H5T_C_S1);
+	H5Tset_size(t[tstr], H5T_VARIABLE);
+	d[dseq] = H5Dcreate2(f[floc], "/sequences", t[tstr], s[sseq],
+			     H5P_DEFAULT, H5P_DEFAULT, H5P_DEFAULT);
+	if (d[dseq] < 0) {
 		perr("Failed to create HDF5 dataset for sequences");
-		H5Sclose(seq_space);
-		H5Tclose(string_type);
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
-	const char **seqs = malloc(byteof(seqs, dim));
-	if (!seqs) {
+	sd = malloc(byteof(sd, dim));
+	if (!sd) {
 		perr("Out of memory allocating HDF5 sequence data");
-		H5Dclose(sequences_id);
-		H5Sclose(seq_space);
-		H5Tclose(string_type);
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
-
 	for (uhz i = 0; i < in.num; i++)
-		seqs[i] = (const char *)(in.seqs + in.meta[i].off);
+		sd[i] = (const char *)(in.seqs + in.meta[i].off);
 
-	herr_t status = H5Dwrite(sequences_id, string_type, H5S_ALL, H5S_ALL,
-				 H5P_DEFAULT, seqs);
-	free(seqs);
-	H5Dclose(sequences_id);
-	H5Sclose(seq_space);
-	H5Tclose(string_type);
-	if (status < 0) {
+	if (H5Dwrite(d[dseq], t[tstr], H5S_ALL, H5S_ALL, H5P_DEFAULT, sd) < 0) {
 		perr("Failed to write sequence data to HDF5 dataset");
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
 	hsize_t matrix_dims[2] = { dim, dim };
-	hid_t matrix_space = H5Screate_simple(2, matrix_dims, nullptr);
-	if (matrix_space < 0) {
+	s[smat] = H5Screate_simple(2, matrix_dims, nullptr);
+	if (s[smat] < 0) {
 		perr("Failed to create HDF5 dataspace for Similarity Matrix");
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
 	hid_t plist_id = H5Pcreate(H5P_DATASET_CREATE);
-
-	usz chunk_dim = dim;
-	if (chunk_dim > H5_MIN_CHUNK_SIZE) {
+	H5Pset_fill_time(plist_id, H5D_FILL_TIME_NEVER);
+	usz chunk_dim = 0;
+	if (COMPRESSION && dim > H5_MIN_CHUNK_SIZE) {
+		usz target = (2 * MiB) / (1 + COMPRESSION / 3);
 		chunk_dim = 64;
-		usz square = chunk_dim * chunk_dim * sizeof(chunk_dim);
-		usz target_bytes = (2 * MiB) / (1 + COMPRESSION / 3);
-		while (chunk_dim < dim && square < target_bytes)
+		while (chunk_dim * 2 <= dim &&
+		       chunk_dim * 2 * chunk_dim * 2 * sizeof(*buf) <= target)
 			chunk_dim *= 2;
-		if (chunk_dim > dim || square > target_bytes)
-			chunk_dim /= 2;
-
 		chunk_dim = max(chunk_dim, H5_MIN_CHUNK_SIZE);
 		chunk_dim = min(chunk_dim, H5_MAX_CHUNK_SIZE);
 		chunk_dim = min(chunk_dim, dim);
 		hsize_t chunk_dims[2] = { chunk_dim, chunk_dim };
 		H5Pset_chunk(plist_id, 2, chunk_dims);
+		H5Pset_shuffle(plist_id);
+		H5Pset_deflate(plist_id, COMPRESSION);
 		pverb("HDF5 chunk size: %zu x %zu", chunk_dim, chunk_dim);
-
-		if (COMPRESSION)
-			H5Pset_deflate(plist_id, COMPRESSION);
 	}
-	hid_t matrix_id = H5Dcreate2(file_id, "/similarity_matrix",
-				     H5T_STD_I32LE, matrix_space, H5P_DEFAULT,
-				     plist_id, H5P_DEFAULT);
+	d[dmat] = H5Dcreate2(f[floc], "/similarity_matrix", H5T_STD_I32LE,
+			     s[smat], H5P_DEFAULT, plist_id, H5P_DEFAULT);
 	H5Pclose(plist_id);
-	H5Sclose(matrix_space);
-	if (matrix_id < 0) {
+	if (d[dmat] < 0) {
 		perr("Failed to create HDF5 dataset for Similarity Matrix");
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
-
-	if (!out.triangular) {
-		pinfo("Writing Similarity Matrix to HDF5");
-		status = H5Dwrite(matrix_id, H5T_NATIVE_INT32, H5S_ALL, H5S_ALL,
-				  H5P_DEFAULT, out.matrix);
-		H5Dclose(matrix_id);
-		H5Fclose(file_id);
-		if (status < 0) {
-			perr("Failed to write Similarity Matrix to HDF5");
-			return WRITER_ERROR;
-		}
-		pverb("HDF5 writing finished successfuly");
-		return WRITER_SUCCESS;
-	}
-
-	pinfo("Writing triangular Similarity Matrix to HDF5");
 
 	usz available = memory_cpu();
 	if (!available) {
 		perr("Failed to retrieve available memory");
-		H5Dclose(matrix_id);
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
-	usz row_bytes = byteof(out.matrix, dim);
-	uhz max_rows = available / (4 * row_bytes);
-	uhz chunk_size = max(chunk_dim, 4);
-	if (chunk_size > max_rows && max_rows > 4)
-		chunk_size = max_rows;
-
-	shz *buf = alloc_mmap(row_bytes * chunk_size, false);
+	usz row_bytes = byteof(buf, dim);
+	usz slab_bytes = min(available / 4, H5_SLAB_TARGET);
+	usz slab = max(slab_bytes / row_bytes, 1);
+	if (chunk_dim)
+		slab = max(slab / chunk_dim, 1) * chunk_dim;
+	slab = min(slab, dim);
+	buf = alloc_mmap(row_bytes * slab, false);
 	if (!buf) {
 		perr("Out of memory during HDF5 conversion");
-		H5Dclose(matrix_id);
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
-	hid_t file_space = H5Dget_space(matrix_id);
-	if (file_space < 0) {
+	s[sloc] = H5Dget_space(d[dmat]);
+	if (s[sloc] < 0) {
 		perr("Failed to get HDF5 dataspace for Similarity Matrix");
-		free_mmap(buf);
-		H5Dclose(matrix_id);
-		H5Fclose(file_id);
-		return WRITER_ERROR;
+		goto cleanup;
 	}
 
 	ppercent(0, "Converting to HDF5");
-#define tridx(row, col) (alignments((usz)(col)) + (row))
-	for (uhz off = 0; off < dim; off += chunk_size) {
-		uhz end = min(off + chunk_size, dim);
-		for (uhz i = off; i < end; i++) {
-			usz row = dim * (i - off);
-			buf[row + i] = 0;
-			for (uhz j = i + 1; j < dim; j++)
-				buf[row + j] = out.matrix[tridx(i, j)];
-			for (uhz j = 0; j < i; j++) {
-				if (j >= off)
-					buf[row + j] = buf[dim * (j - off) + i];
-				else
-					buf[row + j] = out.matrix[tridx(j, i)];
-			}
-		}
+	struct convert cv = { .tri = out.matrix, .buf = buf, .dim = dim };
+	for (usz off = 0; off < dim; off += slab) {
+		usz end = min(off + slab, dim);
+		usz rows = end - off;
 
-		uhz rows = end - off;
+		cv.off = off;
+		cv.end = end;
+		atomic_init(&cv.next, 0);
+		parallelize(convert_worker, &cv);
+
 		hsize_t start[2] = { off, 0 };
 		hsize_t count[2] = { rows, dim };
-		H5Sselect_hyperslab(file_space, H5S_SELECT_SET, start, nullptr,
+		H5Sselect_hyperslab(s[sloc], H5S_SELECT_SET, start, nullptr,
 				    count, nullptr);
-
 		hsize_t mem_dims[2] = { rows, dim };
-		hid_t mem_space = H5Screate_simple(2, mem_dims, nullptr);
-		if (mem_space < 0) {
+		s[smem] = H5Screate_simple(2, mem_dims, nullptr);
+		if (s[smem] < 0) {
 			perr("Failed to create memory dataspace for matrix chunk");
-			free_mmap(buf);
-			H5Sclose(file_space);
-			H5Dclose(matrix_id);
-			H5Fclose(file_id);
-			return WRITER_ERROR;
+			goto cleanup;
 		}
-
-		status = H5Dwrite(matrix_id, H5T_NATIVE_INT32, mem_space,
-				  file_space, H5P_DEFAULT, buf);
-		H5Sclose(mem_space);
-		if (status < 0) {
+		if (H5Dwrite(d[dmat], H5T_NATIVE_INT32, s[smem], s[sloc],
+			     H5P_DEFAULT, buf) < 0) {
 			perr("Failed to write chunk to HDF5");
-			free_mmap(buf);
-			H5Sclose(file_space);
-			H5Dclose(matrix_id);
-			H5Fclose(file_id);
-			return WRITER_ERROR;
+			goto cleanup;
 		}
-
 		pproport(end, dim, "Converting to HDF5");
 	}
-
 	ppercent(100, "Converting to HDF5");
-	free_mmap(buf);
-	H5Sclose(file_space);
-	H5Dclose(matrix_id);
-	H5Fclose(file_id);
 	pverb("HDF5 writing finished successfuly");
-	return WRITER_SUCCESS;
+	res = WRITER_SUCCESS;
+cleanup:
+	free_mmap(buf);
+	free(sd);
+	hids_free(H5Sclose, s);
+	hids_free(H5Dclose, d);
+	hids_free(H5Tclose, t);
+	hids_free(H5Fclose, f);
+	return res;
 }
 WRITER_REGISTER(hdf5, write_hdf5);
 

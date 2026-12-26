@@ -10,8 +10,10 @@ constexpr usz USZ_MAX = SIZE_MAX;
 
 /* bytes, sequence letters */
 typedef uint8_t u8;
+typedef uint64_t u64;
 
 #if SIZE_MAX == UINT64_MAX
+#define HAVE_NARROW 1
 /* Signed half-width size: scores */
 typedef int32_t shz;
 constexpr shz SHZ_MAX = INT32_MAX;
@@ -21,6 +23,7 @@ constexpr shz SHZ_MIN = INT32_MIN;
 typedef uint32_t uhz;
 constexpr uhz UHZ_MAX = UINT32_MAX;
 #elif SIZE_MAX == UINT32_MAX
+#define HAVE_NARROW 0
 /* Signed half-width size: scores */
 typedef int16_t shz;
 constexpr shz SHZ_MAX = INT16_MAX;
@@ -32,6 +35,26 @@ constexpr uhz UHZ_MAX = UINT16_MAX;
 #else
 #error "Unknown architecture"
 #endif
+
+typedef int16_t snz;
+constexpr snz SNZ_MIN = INT16_MIN;
+
+#if defined(__AVX512BW__)
+#define VBYTES 64
+#elif defined(__AVX2__)
+#define VBYTES 32
+#else
+#define VBYTES (4 * sizeof(shz))
+#endif
+
+#define LANES (VBYTES / sizeof(shz))
+#define LANES_N (VBYTES / sizeof(snz))
+
+typedef shz vec [[gnu::vector_size(VBYTES)]];
+typedef u8 vec_code [[gnu::vector_size(LANES)]];
+
+typedef snz vecn [[gnu::vector_size(VBYTES)]];
+typedef u8 vecn_code [[gnu::vector_size(LANES_N)]];
 
 #ifdef __cplusplus
 #define restrict __restrict__

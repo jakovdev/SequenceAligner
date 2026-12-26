@@ -22,14 +22,8 @@ bool output_load(struct output *out, struct input in)
 	pverb("Using %u sequences for output", in.num);
 
 	pinfo("Similarity Matrix dimensions: %u x %u", in.num, in.num);
-	usz bytes = byteof(out->matrix, (usz)in.num * in.num);
+	usz bytes = byteof(out->matrix, alignments((usz)in.num));
 	bool tmpf = bytes > memory_cpu() * 3 / 4;
-	usz mem_gpu = memory_gpu() * 3 / 4;
-	bool triangular = tmpf || mem_gpu ? bytes > mem_gpu : false;
-	if (triangular) {
-		bytes = byteof(out->matrix, alignments((usz)in.num));
-		pinfo("Using triangular matrix instead of full matrix");
-	}
 	double usage = (double)bytes / (double)MiB;
 	const char *unit = "MiB";
 	if (bytes > GiB / 100) {
@@ -49,26 +43,19 @@ bool output_load(struct output *out, struct input in)
 	bench_output_end();
 
 	out->dim = in.num;
-	out->triangular = triangular;
 	return true;
 }
 
-void output_fill(struct output out, const shz *cols, usz col)
+void output_fill(struct output out, const shz *scores, usz lo, usz hi, usz n)
 {
 	if (disable_output)
 		return;
-
-	if (!out.matrix || col >= out.dim)
+	if (!out.matrix || hi > out.dim)
 		unreachable_release();
 
-	if (!out.triangular) {
-		for (usz row = 0; row < col; row++) {
-			out.matrix[row * out.dim + col] = cols[row];
-			out.matrix[col * out.dim + row] = cols[row];
-		}
-		return;
-	}
-	memcpy(out.matrix + alignments(col), cols, byteof(out.matrix, col));
+	for (usz j = lo; j < hi; j++)
+		memcpy(out.matrix + alignments(j), scores + (j - lo) * n,
+		       byteof(out.matrix, j));
 }
 
 bool output_flush(struct output out, struct input in)

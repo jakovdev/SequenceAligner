@@ -5,4 +5,5 @@
 *.cuh  diff=cpp
 * text eol=lf
 *.fatbin binary
+src/generated/matrices.h binary
 *.h linguist-language=C

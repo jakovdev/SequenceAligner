@@ -1,4 +1,5 @@
 #include <args.h>
+#include <float.h>
 #include <print.h>
 #include <progress.h>
 #include <string.h>
@@ -13,6 +14,24 @@
 #include "util/macros.h"
 
 constexpr usz batch_size = 64 << 20;
+constexpr usz batch_cells = (usz)1 << 35;
+constexpr usz profile_bytes = 64 << 20;
+constexpr usz profile_row_bytes = PROF_CODES * sizeof(int);
+/* TODO: Tune */
+constexpr usz probe_pairs = 2 << 20;
+constexpr usz probe_min_ratio = 200;
+constexpr double probe_at[] = { 0.71, 0.41, 0.91 };
+constexpr float probe_margin = 1.1f;
+
+static const struct {
+	enum kernel_type type;
+	const char *suffix;
+} kernel_variants[] = {
+#define X(variant, width) { KERNEL_##variant, #variant #width },
+	KERNEL_VARIANTS(X)
+#undef X
+};
+constexpr usz variant_n = sizeof(kernel_variants) / sizeof(*kernel_variants);
 
 #ifdef _WIN32
 #define CuDLL "nvcuda.dll"
@@ -42,7 +61,6 @@ constexpr unsigned CU_EVENT_DISABLE_TIMING = 0x2;
 #define cuMemcpyHtoD cuMemcpyHtoD_v2
 #define cuMemcpyDtoH cuMemcpyDtoH_v2
 #define cuMemcpyDtoHAsync cuMemcpyDtoHAsync_v2
-#define cuMemsetD8 cuMemsetD8_v2
 #define cuMemFree cuMemFree_v2
 #define cuStreamDestroy cuStreamDestroy_v2
 #define cuCtxDestroy cuCtxDestroy_v2
@@ -66,7 +84,6 @@ constexpr unsigned CU_EVENT_DISABLE_TIMING = 0x2;
 	X(cuMemcpyHtoD, (CUdeviceptr, const void *, usz))                    \
 	X(cuMemcpyDtoH, (void *, CUdeviceptr, usz))                          \
 	X(cuMemcpyDtoHAsync, (void *, CUdeviceptr, usz, CUstream))           \
-	X(cuMemsetD8, (CUdeviceptr, unsigned char, usz))                     \
 	X(cuLaunchKernel,                                                    \
 	  (CUfunction, unsigned, unsigned, unsigned, unsigned, unsigned,     \
 	   unsigned, unsigned, CUstream, void **, void **))                  \
@@ -74,6 +91,7 @@ constexpr unsigned CU_EVENT_DISABLE_TIMING = 0x2;
 	X(cuCtxSynchronize, (void))                                          \
 	X(cuStreamWaitEvent, (CUstream, CUevent, unsigned flags))            \
 	X(cuEventRecord, (CUevent, CUstream))                                \
+	X(cuEventElapsedTime, (float *ms, CUevent, CUevent))                 \
 	X(cuMemFree, (CUdeviceptr))                                          \
 	X(cuStreamDestroy, (CUstream))                                       \
 	X(cuEventDestroy, (CUevent))                                         \
@@ -84,7 +102,6 @@ constexpr unsigned CU_EVENT_DISABLE_TIMING = 0x2;
 CU_FUNCS(X)
 #undef X
 
-#define STR(FN) #FN
 #define CALL(function)                               \
 	do {                                         \
 		CUresult err = (function);           \
@@ -100,24 +117,28 @@ static struct gpu_nvidia {
 	void *dll;
 	CUcontext context;
 	CUmodule module;
-	CUfunction kernel;
+	CUfunction profile;
+	CUfunction kernel[variant_n];
+	int grid[variant_n];
+	int block[variant_n];
 	CUstream compute;
 	CUstream memory;
 	CUevent launch[2];
 	CUevent copy[2];
+	CUevent timer[2];
 	CUdeviceptr constants;
 	CUdevice device;
-	int bx;
 } cu;
 
 bool cuda_disable;
 
 static void cuda_free(void)
 {
-	cuEventDestroy(cu.copy[1]);
-	cuEventDestroy(cu.copy[0]);
-	cuEventDestroy(cu.launch[1]);
-	cuEventDestroy(cu.launch[0]);
+	for (uhz b = 0; b < 2; b++) {
+		cuEventDestroy(cu.launch[b]);
+		cuEventDestroy(cu.copy[b]);
+		cuEventDestroy(cu.timer[b]);
+	}
 	cuStreamDestroy(cu.memory);
 	cuStreamDestroy(cu.compute);
 	cuModuleUnload(cu.module);
@@ -135,19 +156,17 @@ static struct arg_callback cuda_init(void)
 	if (!cu.dll)
 		goto cuda_not_found;
 
-#define SYM(FN)                                \
-	do {                                   \
-		FN = dll_sym(cu.dll, STR(FN)); \
-		if (!FN) {                     \
-			dll_close(cu.dll);     \
-			cu.dll = nullptr;      \
-			goto cuda_not_found;   \
-		}                              \
-	} while (0)
-
-#define X(name, args) SYM(name);
+	bool loaded = true;
+#define STR(FN) #FN
+#define X(FN, _) loaded &= !!(FN = dll_sym(cu.dll, STR(FN)));
 	CU_FUNCS(X)
 #undef X
+#undef STR
+	if (!loaded) {
+		dll_close(cu.dll);
+		cu.dll = nullptr;
+		goto cuda_not_found;
+	}
 
 	int count = 0;
 	if (cuInit(0) || cuDeviceGetCount(&count) || !count) {
@@ -162,22 +181,28 @@ static struct arg_callback cuda_init(void)
 #embed "../generated/kernels.fatbin"
 	};
 	CALL(cuModuleLoadData(&cu.module, kernels));
-	CALL(cuModuleGetFunction(&cu.kernel, cu.module, ALIGN->kernel));
 	usz constants_size = 0;
 	CALL(cuModuleGetGlobal(&cu.constants, &constants_size, cu.module, "C"));
 	if (constants_size != sizeof(struct constants)) {
 		perr("CUDA Kernel got corrupted, please report this");
 		goto cuda_error;
 	}
-	int grid_min = 0;
-	CALL(cuOccupancyMaxPotentialBlockSize(&grid_min, &cu.bx, cu.kernel,
-					      nullptr, 0, 0));
+	CALL(cuModuleGetFunction(&cu.profile, cu.module, "kernel_profile"));
+	for (usz v = 0; v < variant_n; v++) {
+		char name[64];
+		snprintf(name, sizeof(name), "%s_%s", ALIGN->kernel,
+			 kernel_variants[v].suffix);
+		CALL(cuModuleGetFunction(&cu.kernel[v], cu.module, name));
+		CALL(cuOccupancyMaxPotentialBlockSize(
+			&cu.grid[v], &cu.block[v], cu.kernel[v], NULL, 0, 0));
+	}
 	CALL(cuStreamCreate(&cu.compute, CU_STREAM_DEFAULT));
 	CALL(cuStreamCreate(&cu.memory, CU_STREAM_DEFAULT));
-	CALL(cuEventCreate(&cu.launch[0], CU_EVENT_DISABLE_TIMING));
-	CALL(cuEventCreate(&cu.launch[1], CU_EVENT_DISABLE_TIMING));
-	CALL(cuEventCreate(&cu.copy[0], CU_EVENT_DISABLE_TIMING));
-	CALL(cuEventCreate(&cu.copy[1], CU_EVENT_DISABLE_TIMING));
+	for (uhz b = 0; b < 2; b++) {
+		CALL(cuEventCreate(&cu.launch[b], CU_EVENT_DISABLE_TIMING));
+		CALL(cuEventCreate(&cu.copy[b], CU_EVENT_DISABLE_TIMING));
+		CALL(cuEventCreate(&cu.timer[b], 0));
+	}
 	atexit(cuda_free);
 	return ARG_VALID();
 cuda_error:
@@ -207,116 +232,276 @@ static void CuFN cuda_progress(void *amount)
 	progress_add((usz)amount);
 }
 
+struct cuda_launch {
+	usz variant, threads;
+	usz first, end;
+	CUdeviceptr scores, edges, prof;
+	float *wait_ms;
+};
+
+static CUresult cuda_kernel_launch(const struct cuda_launch *l)
+{
+#define TRY(function)                      \
+	do {                               \
+		CUresult err = (function); \
+		if (err)                   \
+			return err;        \
+	} while (0)
+
+	struct kernel_args args = {
+		.scores = (shz *)l->scores,
+		.edges = (void *)l->edges,
+		.prof = (int *)l->prof,
+		.first = (uhz)l->first,
+		.cols = (uhz)(l->end - l->first),
+		.start = alignments(l->first),
+		.count = alignments(l->end) - alignments(l->first),
+	};
+	void *params[] = { &args };
+
+	usz words = (usz)args.cols * PROF_CODES;
+	unsigned grid = min((words + PROFILE_BLOCK - 1) / PROFILE_BLOCK, 4096);
+	if (kernel_variants[l->variant].type == KERNEL_PROFILE)
+		TRY(cuLaunchKernel(cu.profile, grid, 1, 1, PROFILE_BLOCK, 1, 1,
+				   0, cu.compute, params, NULL));
+
+	unsigned block = cu.block[l->variant];
+	grid = min((usz)cu.grid[l->variant], l->threads / block);
+	if (l->wait_ms)
+		TRY(cuEventRecord(cu.timer[0], cu.compute));
+	TRY(cuLaunchKernel(cu.kernel[l->variant], grid, 1, 1, block, 1, 1, 0,
+			   cu.compute, params, NULL));
+	if (!l->wait_ms)
+		return 0;
+	TRY(cuEventRecord(cu.timer[1], cu.compute));
+	TRY(cuCtxSynchronize());
+	return cuEventElapsedTime(l->wait_ms, cu.timer[0], cu.timer[1]);
+#undef TRY
+}
+
+struct cuda_limits {
+	usz max_pairs, max_tiles;
+	usz min_pairs, max_cells;
+};
+
+static usz cuda_batch_end(struct input in, usz first, struct cuda_limits lim)
+{
+	usz first_pair = alignments(first);
+	usz first_row = profile_row(in.meta[first], first);
+	usz cells = 0;
+	usz end = first;
+add_column:
+	cells += ((usz)in.meta[end].off - end) * in.meta[end].len;
+	end++;
+	if (end == in.num)
+		return end;
+
+	usz pairs = alignments(end) - first_pair;
+	bool cells_add = cells < lim.max_cells;
+	bool pairs_add = pairs < lim.min_pairs;
+	usz pairs_next = alignments(end + 1) - first_pair;
+	usz tiles_next = profile_row(in.meta[end], end) +
+			 profile_tiles(in.meta[end].len) - first_row;
+	bool scores = pairs_next <= lim.max_pairs;
+	bool profile = tiles_next <= lim.max_tiles;
+
+	if ((cells_add || pairs_add) && scores && profile)
+		goto add_column;
+	return end;
+}
+
 bool align_cuda(struct input in, struct output out)
 {
-	bool success = false;
-	uhz buffers = 1;
-	CUdeviceptr letters = {}, meta = {}, scores[2] = {};
+	struct constants C = {
+		.num = in.num,
+		.pen = GAP_PEN,
+		.opn = GAP_OPN,
+		.ext = GAP_EXT,
+	};
+	memcpy(C.sub, SUB, sizeof(SUB));
 
-	if (in.max > MAX_CUDA_SEQUENCE_LENGTH) {
-		perr("Sequence length exceeds CUDA Device limits");
+	bool fits = true;
+	for (uhz s = 0; s < SUB_DIM * SUB_DIM; s++)
+		fits &= C.sub[s] >= INT8_MIN && C.sub[s] <= INT8_MAX;
+	if (!fits) {
+		perr("Substitution matrix scores exceed CUDA limits");
+		goto cuda_error_disable;
+	}
+
+	bench_align_start();
+	bool success = false;
+	usz num = in.num;
+	usz pairs = alignments(num);
+	shz *mat = out.matrix;
+	uhz nb = 0;
+	CUdeviceptr codes = {}, meta = {}, order = {}, edges = {}, prof = {};
+	CUdeviceptr scores[2] = {};
+
+	usz codes_size;
+	u8 *h_codes = sequences_encode(in, &codes_size);
+	uhz *h_order = malloc(byteof(h_order, num));
+	if (!h_codes || !h_order) {
+		perr("Out of memory for CUDA Sequence Alignment");
 		goto cuda_error;
 	}
 
-	struct constants C = {
-		.num = in.num,
-		.gap_pen = GAP_PEN,
-		.gap_opn = GAP_OPN,
-		.gap_ext = GAP_EXT,
-	};
-
-	memcpy(C.seq_lut, SEQ_LUT, sizeof(SEQ_LUT));
-	memcpy(C.sub_mat, SUB_MAT, sizeof(SUB_MAT));
-
-	usz num = in.num;
-	uhz sum = in.meta[num - 1].off + in.meta[num - 1].len + 1;
-
-	CALL(cuMemAlloc(&letters, sum));
-	CALL(cuMemAlloc(&meta, byteof(in.meta, num)));
-	CALL(cuMemcpyHtoD(letters, in.seqs, sum));
-	CALL(cuMemcpyHtoD(meta, in.meta, byteof(in.meta, num)));
-	C.letters = (u8 *)letters;
-	C.meta = (struct meta *)meta;
-
-	usz free = 0, total = 0;
-	CALL(cuMemGetInfo(&free, &total));
-	pverb("GPU: %.2f GiB free / %.2f GiB total", (double)free / (double)GiB,
-	      (double)total / (double)GiB);
-	free = free * 3 / 4;
-
-	shz *matrix = out.matrix;
-	usz alignments = alignments(num);
-	usz stride = alignments;
-	usz scores_count = num * num;
-
-	if (out.triangular || byteof(matrix, scores_count) > free) {
-		scores_count = min(batch_size, alignments);
-		if (byteof(matrix, scores_count * 2) > free) {
-			perr("Not enough CUDA Device memory for alignment");
-			goto cuda_error;
-		}
-		C.triangular = true;
-		stride = batch_size;
-		buffers = 2;
+	u64 keys[WINDOW_MAX];
+	for (usz base = 0; base < num; base += WINDOW_MAX) {
+		usz n = min(WINDOW_MAX, num - base);
+		window_sort(in.meta, base, n, keys);
+		for (usz k = 0; k < n; k++)
+			h_order[base + k] = (uhz)keys[k];
 	}
 
+	CALL(cuMemAlloc(&meta, byteof(in.meta, num)));
+	CALL(cuMemAlloc(&order, byteof(h_order, num)));
+	CALL(cuMemAlloc(&codes, codes_size + 8));
+	CALL(cuMemcpyHtoD(meta, in.meta, byteof(in.meta, num)));
+	CALL(cuMemcpyHtoD(order, h_order, byteof(h_order, num)));
+	CALL(cuMemcpyHtoD(codes, h_codes, codes_size));
+	C.meta = (struct meta *)meta;
+	C.order = (uhz *)order;
+	C.codes = (u8 *)codes;
 	CALL(cuMemcpyHtoD(cu.constants, &C, sizeof(C)));
 
-	for (uhz b = 0; b < buffers; b++) {
-		CALL(cuMemAlloc(&scores[b], byteof(matrix, scores_count)));
-		CALL(cuMemsetD8(scores[b], 0, byteof(matrix, scores_count)));
-		CALL(cuEventRecord(cu.copy[b], cu.compute));
-	}
+	usz avail = 0, total = 0;
+	CALL(cuMemGetInfo(&avail, &total));
+	pverb("GPU: %.2f GiB free / %.2f GiB total",
+	      (double)avail / (double)GiB, (double)total / (double)GiB);
 
-	pinfo("Performing %zu pairwise alignments", alignments);
-	progress_start(alignments, 1, "Aligning sequences");
+	usz threads_size = sizeof(*mat) * profile_tiles(in.max) * TILE_ROWS * 2;
+	usz threads = 0;
+	for (usz v = 0; v < variant_n; v++)
+		threads = max(threads, (usz)cu.grid[v] * cu.block[v]);
+	threads = min(threads, avail / 4 / threads_size);
+	if (threads < (usz)cu.block[0]) {
+		perr("Not enough CUDA Device memory for alignment");
+		goto cuda_error;
+	}
+	CALL(cuMemAlloc(&edges, threads * threads_size));
+
+	usz max_tiles = profile_tiles(in.max);
+	usz p_rows = profile_row(in.meta[num - 1], num - 1) + max_tiles;
+	p_rows = min(p_rows, max(profile_bytes / profile_row_bytes, max_tiles));
+	CALL(cuMemAlloc(&prof, p_rows * profile_row_bytes));
+
+	CALL(cuMemGetInfo(&avail, &total));
+	usz fit = avail / 4 * 3 / sizeof(*mat);
+	bool full = mat && pairs <= fit;
+	bool stream = mat && !full;
+	usz cap = min(max(num, batch_size), pairs);
+	if (!full)
+		cap = min(cap, fit / (stream ? 2 : 1));
+	if (cap < num - 1) {
+		perr("Not enough CUDA Device memory for alignment");
+		goto cuda_error;
+	}
+	for (; nb < (stream ? 2 : 1); nb++)
+		CALL(cuMemAlloc(&scores[nb], byteof(mat, full ? pairs : cap)));
+
+	struct cuda_launch run = {
+		.threads = threads,
+		.scores = scores[0],
+		.edges = edges,
+		.prof = prof,
+	};
+	struct cuda_limits limits = {
+		.max_pairs = cap,
+		.max_tiles = p_rows,
+		.min_pairs = probe_pairs,
+	};
+	usz best = 0;
+	float c[variant_n] = {}; /* cost */
+	for (usz v = 0; v < variant_n; v++)
+		c[v] = threads < (usz)cu.block[v] ? FLT_MAX : 0;
+
+	bool tune = pairs / probe_min_ratio >= probe_pairs;
+	for (uhz round = 0; tune && round < 3; round++) {
+		run.first = max((usz)(probe_at[round] * (double)num), 1);
+		run.end = cuda_batch_end(in, run.first, limits);
+		if (!round) /* warmup */
+			CALL(cuda_kernel_launch(&run));
+
+		for (usz v = 0; v < variant_n; v++) {
+			if (c[v] == FLT_MAX)
+				continue;
+			float ms;
+			run.variant = v;
+			run.wait_ms = &ms;
+			CALL(cuda_kernel_launch(&run));
+			c[v] += ms;
+		}
+		for (usz v = 0; v < variant_n; v++)
+			best = c[v] < c[best] ? v : best;
+		for (usz v = 0; v < variant_n; v++)
+			c[v] = c[v] > c[best] * probe_margin ? FLT_MAX : c[v];
+	}
+	pverb("Using CUDA Kernel: %s", kernel_variants[best].suffix);
+
+	bench_align_end();
+	pinfo("Performing %zu pairwise alignments", pairs);
+	progress_start(pairs, 1, "Aligning sequences");
 	bench_align_start();
 
+	run.variant = best;
+	run.wait_ms = nullptr;
+	limits.min_pairs = threads * 4;
+	limits.max_cells = batch_cells;
 	uhz active = 0;
-	for (usz offset = 0, batch = 0; offset < alignments; offset += batch) {
-		batch = min(stride, alignments - offset);
+	usz done_at = 0, done = 0;
+	for (usz first = 1; first < num; first = run.end) {
+		usz off = alignments(first);
+		run.first = first;
+		run.end = cuda_batch_end(in, first, limits);
+		usz prog = alignments(run.end) - off;
+		run.scores = scores[active] + (full ? off * sizeof(*mat) : 0);
 
-		CUstream busy = cu.compute;
-		CALL(cuStreamWaitEvent(busy, cu.copy[active], 0));
+		if (stream)
+			CALL(cuStreamWaitEvent(cu.compute, cu.copy[active], 0));
+		CALL(cuda_kernel_launch(&run));
+		CALL(cuLaunchHostFunc(cu.compute, cuda_progress, (void *)prog));
+		if (!stream)
+			continue;
+		CALL(cuEventRecord(cu.launch[active], cu.compute));
 
-		void *args[] = { &scores[active], &offset, &batch };
-		CALL(cuLaunchKernel(cu.kernel, (batch + cu.bx - 1) / cu.bx, 1,
-				    1, cu.bx, 1, 1, 0, busy, args, nullptr));
-		CALL(cuLaunchHostFunc(busy, cuda_progress, (void *)batch));
-		CALL(cuEventRecord(cu.launch[active], busy));
-
-		if (matrix) {
-			busy = cu.memory;
-			usz count = C.triangular ? batch : scores_count;
-			CALL(cuStreamWaitEvent(busy, cu.launch[active], 0));
-			CALL(cuMemcpyDtoHAsync(matrix + offset, scores[active],
-					       byteof(matrix, count), busy));
+		if (done) {
+			uhz prev = active ^ 1;
+			CALL(cuStreamWaitEvent(cu.memory, cu.launch[prev], 0));
+			CALL(cuMemcpyDtoHAsync(mat + done_at, scores[prev],
+					       byteof(mat, done), cu.memory));
+			CALL(cuEventRecord(cu.copy[prev], cu.memory));
 		}
-
-		CALL(cuEventRecord(cu.copy[active], busy));
-		active ^= C.triangular;
+		done_at = off;
+		done = prog;
+		active ^= 1;
 	}
 
 	CALL(cuCtxSynchronize());
+	if (mat)
+		CALL(cuMemcpyDtoH(mat + (full ? 0 : done_at),
+				  scores[full ? 0 : active ^ 1],
+				  byteof(mat, full ? pairs : done)));
+
 	bench_align_end();
 	success = true;
 cuda_error:
 	if (!success)
 		cuCtxSynchronize();
 	progress_end(success);
-	for (uhz b = 0; b < buffers; b++) {
-		if (scores[b])
-			cuMemFree(scores[b]);
-	}
-	if (letters)
-		cuMemFree(letters);
-	if (meta)
-		cuMemFree(meta);
+	for (uhz b = 0; b < nb; b++)
+		cuMemFree(scores[b]);
+	cuMemFree(prof);
+	cuMemFree(edges);
+	cuMemFree(codes);
+	cuMemFree(order);
+	cuMemFree(meta);
+	free(h_order);
+	free(h_codes);
 	if (success) {
 		bench_align_print();
 		return true;
 	}
-
+cuda_error_disable:
 	cuda_disable = print_Yn("Would you like to switch to non-CUDA (CPU)?");
 	return cuda_disable ? align_cpu(in, out) : false;
 }

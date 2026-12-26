@@ -3,6 +3,7 @@
 #include <args.h>
 #include <limits.h>
 #include <print.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "bio/method.h"
@@ -37,7 +38,7 @@ void reader_table(u8 table[static UINT8_MAX + 1])
 			table[i] = CH_SKIP;
 		else if (!c || c > SCHAR_MAX)
 			table[i] = CH_CORRUPT;
-		else if (c < CH_LETTER || SEQ_LUT[c] < 0)
+		else if (c < CH_LETTER || LUT[c] < 0)
 			table[i] = CH_BAD;
 		else
 			table[i] = c;
@@ -137,6 +138,37 @@ reader_success:
 	pinfol("Average sequence length: %.2f", average_length);
 	bench_input_print();
 	return true;
+}
+
+static int compare_keys(const void *a, const void *b)
+{
+	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+	return (x > y) - (x < y);
+}
+
+void window_sort(const struct meta *meta, usz base, usz n, u64 *keys)
+{
+	for (usz k = 0; k < n; k++)
+		keys[k] = (u64)meta[base + k].len << 32 | (base + k);
+	qsort(keys, n, sizeof(*keys), compare_keys);
+}
+
+u8 *sequences_encode(struct input in, usz *size_out)
+{
+	struct meta last = in.meta[in.num - 1];
+	usz bytes = (usz)last.off + last.len + 1;
+
+	u8 lut[LUT_SIZE] = {};
+	for (uhz c = 1; c < LUT_SIZE; c++)
+		lut[c] = (u8)LUT[c];
+
+	u8 *codes = malloc(bytes);
+	if (!codes)
+		return nullptr;
+	for (usz i = 0; i < bytes; i++)
+		codes[i] = lut[in.seqs[i] & (LUT_SIZE - 1)];
+	*size_out = bytes;
+	return codes;
 }
 
 static void print_input_path(void)

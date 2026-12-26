@@ -14,5 +14,9 @@ struct input {
 bool input_load(struct input *);
 [[gnu::nonnull]]
 void input_free(struct input *);
+[[gnu::nonnull]]
+u8 *sequences_encode(struct input, usz *size_out);
+[[gnu::nonnull]]
+void window_sort(const struct meta *meta, usz base, usz n, u64 *keys);
 
 #endif /* IO_INPUT_H */

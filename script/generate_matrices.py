@@ -52,8 +52,8 @@ constexpr uhz AMINO_MAT_N = {len(AMINO_MATRICES)};
 constexpr uhz NUCLEO_MAT_N = {len(NUCLEO_MATRICES)};
 constexpr uhz NAMES_LONGEST = {max(len(name) for name in NAMES)};
 static const char *const NAMES[AMINO_MAT_N + NUCLEO_MAT_N] = {{{','.join(f'"{n}"' for n in NAMES)}}};
-static const shz LUT[SEQ_LUT_SIZE * 2] = {{{','.join(str(n) for n in LUT)}}};
-static const shz MATRICES[SUB_MAT_DIM * SUB_MAT_DIM * (AMINO_MAT_N + NUCLEO_MAT_N)] = {{{','.join(MATRICES)}}};
+static const shz LUTS[LUT_SIZE * 2] = {{{','.join(str(n) for n in LUT)}}};
+static const shz SUBS[SUB_DIM * SUB_DIM * (AMINO_MAT_N + NUCLEO_MAT_N)] = {{{','.join(MATRICES)}}};
 /* clang-format on */
 """
 
