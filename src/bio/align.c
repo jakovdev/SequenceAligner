@@ -84,11 +84,12 @@ bool align_cpu(struct input in, struct output out)
 	bench_align_start();
 	parallelize(align_worker, &t);
 	if (atomic_load(&t.oom)) {
+		progress_end(false);
 		perr("Out of memory for Sequence Alignment");
 		return false;
 	}
 	bench_align_end();
-	progress_end();
+	progress_end(true);
 	bench_align_print();
 	return true;
 }

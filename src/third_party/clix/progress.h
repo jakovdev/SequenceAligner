@@ -81,7 +81,7 @@ void progress_add(size_t amount);
 
 /* Must be called from the main thread after all parallel work completes before
  * starting another progress monitor. */
-void progress_end(void);
+void progress_end(progress_bool_t success);
 
 /* Declares progress_disable, set it to true to disable progress bars */
 #define PROGRESS_EXTERN_DISABLE extern progress_bool_t progress_disable
@@ -247,11 +247,12 @@ void progress_add(size_t a)
 		progress_flush();
 }
 
-void progress_end(void)
+void progress_end(progress_bool_t success)
 {
 	if (!progress_disable && P_LOAD(&p_running)) {
 		progress_flush();
-		P_STORE(&p_done, p_total);
+		if (success)
+			P_STORE(&p_done, p_total);
 		P_STORE(&p_running, 0);
 		P_WAIT_SIGNAL();
 		P_JOIN(p_monitor_thrd);

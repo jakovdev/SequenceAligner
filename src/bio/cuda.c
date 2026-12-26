@@ -303,7 +303,7 @@ bool align_cuda(struct input in, struct output out)
 cuda_error:
 	if (!success)
 		cuCtxSynchronize();
-	progress_end();
+	progress_end(success);
 	for (uhz b = 0; b < buffers; b++) {
 		if (scores[b])
 			cuMemFree(scores[b]);

@@ -85,7 +85,7 @@ bool filter(struct input *in)
 	progress_start(num - 1, THREAD_NUM, "Filtering sequences");
 	bench_filter_start();
 	parallelize(filter_worker, &t);
-	progress_end();
+	progress_end(true);
 
 	in->max = 0;
 	in->num = 0;
