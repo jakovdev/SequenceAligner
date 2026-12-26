@@ -82,7 +82,8 @@ bool align_cpu(struct input in, struct output out)
 	atomic_init(&t.cnt, 0);
 
 	bench_align_start();
-	if (!parallelize(align_worker, &t) || atomic_load(&t.oom)) {
+	parallelize(align_worker, &t);
+	if (atomic_load(&t.oom)) {
 		perr("Out of memory for Sequence Alignment");
 		return false;
 	}

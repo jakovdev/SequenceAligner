@@ -43,7 +43,6 @@ typedef CONDITION_VARIABLE pthread_cond_t;
 #include <print.h>
 #include <string.h>
 #include <stdlib.h>
-#include <omp.h>
 
 #include "system/os.h"
 #include "util/macros.h"
@@ -625,11 +624,11 @@ thread_pool:
 	return ARG_VALID();
 }
 
-bool parallelize(void (*fn)(void *), void *arg)
+void parallelize(void (*fn)(void *), void *arg)
 {
 	if (!pool.count) {
 		fn(arg);
-		return true;
+		return;
 	}
 
 	pthread_mutex_lock(&pool.mutex);
@@ -644,7 +643,6 @@ bool parallelize(void (*fn)(void *), void *arg)
 	while (pool.pending)
 		pthread_cond_wait(&pool.done, &pool.mutex);
 	pthread_mutex_unlock(&pool.mutex);
-	return true;
 }
 
 static void print_threads(void)
