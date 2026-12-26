@@ -1,13 +1,25 @@
 cmake_minimum_required(VERSION 3.30)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
-  set(CMAKE_C_FLAGS_RELEASE "-Ofast -DNDEBUG" CACHE STRING "" FORCE)
 endif()
 project(SequenceAligner C)
 
-set(ARCH_LEVEL
-    "native"
-    CACHE STRING "Architecture level")
+option(ENABLE_AUTOFDO "Enable AutoFDO sample profiling" OFF)
+option(AUTOFDO_COLLECT "Build for AutoFDO collection" OFF)
+
+set(AUTOFDO_PROFILE "" CACHE FILEPATH "AutoFDO sample profile")
+set(ARCH_LEVEL "native" CACHE STRING "Architecture level")
+
+set(CMAKE_C_STANDARD 23)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS ON)
+
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.c")
+add_executable(seqalign ${SOURCES})
+target_include_directories(
+  seqalign PRIVATE ${CMAKE_SOURCE_DIR}/src
+                   ${CMAKE_SOURCE_DIR}/src/third_party/clix)
+target_compile_options(seqalign PRIVATE -Wall -Wextra -march=${ARCH_LEVEL})
 
 set(IS_MINGW FALSE)
 set(IS_MSYS2 FALSE)
@@ -27,11 +39,8 @@ elseif(MINGW)
   set(HDF5_TARGET hdf5-static -static winpthread)
 endif()
 
-set(CMAKE_C_STANDARD 23)
-set(CMAKE_C_STANDARD_REQUIRED ON)
-set(CMAKE_C_EXTENSIONS ON)
-
 find_package(HDF5 REQUIRED COMPONENTS C)
+
 if(IS_MINGW)
   get_target_property(_hdf5_libs hdf5-static INTERFACE_LINK_LIBRARIES)
   list(TRANSFORM _hdf5_libs REPLACE "^\\$<LINK_ONLY:libaec::sz-shared>$"
@@ -42,46 +51,63 @@ if(IS_MINGW)
                                            "${_hdf5_libs}")
 endif()
 
-file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.c")
-add_executable(seqalign ${SOURCES})
+target_link_libraries(seqalign PRIVATE ${HDF5_TARGET})
 
-target_include_directories(
-  seqalign PRIVATE ${CMAKE_SOURCE_DIR}/src
-                   ${CMAKE_SOURCE_DIR}/src/third_party/clix)
-
+set(CUDA_NVCC "")
 if(NOT IS_MINGW)
   find_package(CUDAToolkit QUIET)
   if(CUDAToolkit_FOUND)
-    set(CUDA_KERNELS "src/generated/kernels.fatbin")
-    set(CUDA_KERNELS_PATH "${CMAKE_SOURCE_DIR}/${CUDA_KERNELS}")
-    set(CUDA_KERNELS_SRC "${CMAKE_SOURCE_DIR}/src/bio/kernels.cu")
-    set(CUDA_KERNELS_DEPFILE "${CUDA_KERNELS_PATH}.d")
-
-    set(NVCC_COMMAND
-        "${CUDAToolkit_NVCC_EXECUTABLE}" "-std=c++20" "-arch=all" "-fatbin"
-        "-I${CMAKE_SOURCE_DIR}/src" "${CUDA_KERNELS_SRC}" "-o"
-        "${CUDA_KERNELS_PATH}")
-
-    add_custom_command(
-      OUTPUT "${CUDA_KERNELS_PATH}"
-      COMMAND ${NVCC_COMMAND} -MD -MF "${CUDA_KERNELS_DEPFILE}" -MT
-              "${CUDA_KERNELS_PATH}"
-      DEPENDS "${CUDA_KERNELS_SRC}"
-      DEPFILE "${CUDA_KERNELS_DEPFILE}"
-      COMMENT "Building CUDA kernels ${CUDA_KERNELS}")
-
-    add_custom_target(kernels DEPENDS "${CUDA_KERNELS_PATH}")
-    add_dependencies(seqalign kernels)
+    set(CUDA_NVCC "${CUDAToolkit_NVCC_EXECUTABLE}")
   else()
-    message(STATUS "Cuda Toolkit not found, using cached kernels")
+    message(STATUS "CUDA Toolkit not found, using cached kernels")
   endif()
 endif()
 
-target_compile_definitions(seqalign PRIVATE $<$<BOOL:${IS_MINGW}>:MINGW_LIBSZ>)
-target_compile_options(seqalign PRIVATE -Wall -Wextra -flto=auto -fno-plt
-                                        -march=${ARCH_LEVEL} -funroll-loops)
-target_link_options(seqalign PRIVATE -flto=auto)
-target_link_libraries(seqalign PRIVATE ${HDF5_TARGET})
+set(CUDA_KERNELS "${CMAKE_BINARY_DIR}/generated/kernels.fatbin")
+add_custom_target(
+  kernels
+  COMMAND
+    "${CMAKE_COMMAND}" "-DNVCC=${CUDA_NVCC}" "-DROOT=${CMAKE_SOURCE_DIR}"
+    "-DSRC=${CMAKE_SOURCE_DIR}/src/bio/kernels.cu"
+    "-DOUTPUT=${CMAKE_SOURCE_DIR}/src/generated/kernels.fatbin"
+    "-DCOPY=${CUDA_KERNELS}" -P
+    "${CMAKE_SOURCE_DIR}/script/BuildCudaKernels.cmake"
+  BYPRODUCTS "${CUDA_KERNELS}"
+  COMMENT "Building CUDA object generated/kernels.fatbin"
+  VERBATIM)
+add_dependencies(seqalign kernels)
+target_compile_definitions(seqalign PRIVATE "KERNELS_PATH=\"${CUDA_KERNELS}\"")
+
+if(CMAKE_C_COMPILER_ID MATCHES "Clang")
+  target_compile_options(seqalign PRIVATE -Wno-ignored-attributes -flto=thin)
+  target_link_options(seqalign PRIVATE -fuse-ld=lld -flto=thin
+                      -Wl,--thinlto-cache-dir=${CMAKE_BINARY_DIR}/thinlto-cache)
+  if(ENABLE_AUTOFDO)
+    if(AUTOFDO_COLLECT)
+      target_compile_options(
+        seqalign PRIVATE -gline-tables-only -fdebug-info-for-profiling
+                         -funique-internal-linkage-names)
+    elseif(AUTOFDO_PROFILE)
+      if(NOT EXISTS "${AUTOFDO_PROFILE}")
+        message(FATAL_ERROR "AutoFDO profile not found: ${AUTOFDO_PROFILE}")
+      endif()
+      target_compile_options(
+        seqalign
+        PRIVATE -gline-tables-only
+                -fdebug-info-for-profiling
+                -funique-internal-linkage-names
+                -fprofile-sample-use=${AUTOFDO_PROFILE}
+                -fsample-profile-use-profi)
+      message(STATUS "AutoFDO profile: ${AUTOFDO_PROFILE}")
+    else()
+      message(FATAL_ERROR "ENABLE_AUTOFDO requires either AUTOFDO_COLLECT=ON "
+                          "or AUTOFDO_PROFILE=<profile>")
+    endif()
+  endif()
+else()
+  target_link_options(seqalign PRIVATE -flto=auto)
+  target_compile_options(seqalign PRIVATE -flto=auto)
+endif()
 
 install(TARGETS seqalign RUNTIME DESTINATION .)
 install(FILES "${CMAKE_SOURCE_DIR}/LICENSE" "${CMAKE_SOURCE_DIR}/README.md"

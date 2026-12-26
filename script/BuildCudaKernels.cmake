@@ -1,0 +1,68 @@
+set(MANIFEST "${OUTPUT}.sha256")
+
+function(hash_file path out)
+  file(READ "${path}" text)
+  string(REPLACE "\r" "" text "${text}")
+  string(SHA256 hash "${text}")
+  set(${out} "${hash}" PARENT_SCOPE)
+endfunction()
+
+get_filename_component(COPY_DIR "${COPY}" DIRECTORY)
+file(MAKE_DIRECTORY "${COPY_DIR}")
+
+if(NVCC)
+  set(REBUILD TRUE)
+  if(EXISTS "${OUTPUT}" AND EXISTS "${MANIFEST}")
+    set(REBUILD FALSE)
+    file(STRINGS "${MANIFEST}" LINES)
+    foreach(LINE IN LISTS LINES)
+      string(SUBSTRING "${LINE}" 0 64 OLD)
+      string(SUBSTRING "${LINE}" 65 -1 REL)
+      if(NOT EXISTS "${ROOT}/${REL}")
+        set(REBUILD TRUE)
+        break()
+      endif()
+      hash_file("${ROOT}/${REL}" NEW)
+      if(NOT NEW STREQUAL OLD)
+        set(REBUILD TRUE)
+        break()
+      endif()
+    endforeach()
+  endif()
+
+  if(REBUILD)
+    get_filename_component(OUTPUT_DIR "${OUTPUT}" DIRECTORY)
+    file(MAKE_DIRECTORY "${OUTPUT_DIR}")
+    set(DEPFILE "${COPY}.d")
+    execute_process(
+      COMMAND "${NVCC}" -std=c++20 -arch=all --threads 0 -fatbin "-I${ROOT}/src"
+              "${SRC}" -o "${OUTPUT}" -MD -MF "${DEPFILE}" -MT kernels
+      RESULT_VARIABLE RESULT)
+    if(NOT RESULT EQUAL 0)
+      message(FATAL_ERROR "nvcc failed: ${RESULT}")
+    endif()
+
+    file(READ "${DEPFILE}" DEPS)
+    string(REGEX REPLACE "\\\\\r?\n" " " DEPS "${DEPS}")
+    string(REGEX REPLACE "^[^:]*:" "" DEPS "${DEPS}")
+    string(REGEX REPLACE "\\\\([^ ])" "/\\1" DEPS "${DEPS}")
+    separate_arguments(DEPS UNIX_COMMAND "${DEPS}")
+
+    set(ENTRIES "")
+    foreach(DEP IN LISTS SRC DEPS)
+      get_filename_component(DEP "${DEP}" ABSOLUTE BASE_DIR "${ROOT}")
+      file(RELATIVE_PATH REL "${ROOT}" "${DEP}")
+      if(EXISTS "${DEP}"
+         AND NOT REL MATCHES "^\\.\\./"
+         AND NOT IS_ABSOLUTE "${REL}")
+        hash_file("${DEP}" HASH)
+        list(APPEND ENTRIES "${HASH} ${REL}")
+      endif()
+    endforeach()
+    list(REMOVE_DUPLICATES ENTRIES)
+    list(JOIN ENTRIES "\n" TEXT)
+    file(WRITE "${MANIFEST}" "${TEXT}\n")
+  endif()
+endif()
+
+file(COPY_FILE "${OUTPUT}" "${COPY}" ONLY_IF_DIFFERENT)

@@ -12,7 +12,8 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/${presetName}",
       "cacheVariables": {
-        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON"
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
+        "CMAKE_C_COMPILER": "clang"
       }
     },
     {
@@ -21,6 +22,26 @@
       "inherits": "release",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "autofdo-collect",
+      "displayName": "AutoFDO Collection",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/autofdo-collect",
+      "cacheVariables": {
+        "ENABLE_AUTOFDO": "ON",
+        "AUTOFDO_COLLECT": "ON"
+      }
+    },
+    {
+      "name": "autofdo",
+      "displayName": "AutoFDO Release",
+      "inherits": "release",
+      "binaryDir": "${sourceDir}/build/autofdo",
+      "cacheVariables": {
+        "ENABLE_AUTOFDO": "ON",
+        "AUTOFDO_PROFILE": "${sourceDir}/build/autofdo-collect/profiles/combined.prof"
       }
     }
   ]
