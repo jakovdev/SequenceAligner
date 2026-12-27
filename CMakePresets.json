@@ -30,6 +30,7 @@
       "inherits": "release",
       "binaryDir": "${sourceDir}/build/autofdo-collect",
       "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "OFF",
         "ENABLE_AUTOFDO": "ON",
         "AUTOFDO_COLLECT": "ON"
       }
@@ -40,6 +41,7 @@
       "inherits": "release",
       "binaryDir": "${sourceDir}/build/autofdo",
       "cacheVariables": {
+        "CMAKE_EXPORT_COMPILE_COMMANDS": "OFF",
         "ENABLE_AUTOFDO": "ON",
         "AUTOFDO_PROFILE": "${sourceDir}/build/autofdo-collect/profiles/combined.prof"
       }

@@ -2,9 +2,9 @@
 set -Eeuo pipefail
 
 DATASETS=("avppred.csv" "amp.csv" "drosophila.csv")
+FLAGS=("" "-z 1" "-W")
 
 MATRIX="blosum62"
-COMPRESSION=1
 
 NW_PENALTY=4
 SW_GAP_OPEN=10
@@ -96,30 +96,38 @@ run_profile() {
     local profile_file="$GENERATED_DIR/${name}.prof"
     local output_file="results/seqalign-autofdo-${name}.h5"
 
-    rm -f "$perf_file" "$profile_file" #"$output_file"
+    rm -f "$perf_file" "$profile_file" "$output_file"
 
     perf record \
         -o "$perf_file" \
+        2>> "$BUILD_COLLECT/prof.log" \
         -- "$BIN_COLLECT" \
         -i "datasets/$dataset" \
         -o "$output_file" \
         -m "$MATRIX" \
         -a "$algorithm" \
-        -z "$COMPRESSION" \
         "$@" \
-        -QCFW
+        -DCF
 
     "$CREATE_LLVM_PROF" \
         --binary="$BIN_COLLECT" \
         --profile="$perf_file" \
         --out="$profile_file" \
-        --use_lbr=false
+        --use_lbr=false \
+        2>> "$BUILD_COLLECT/prof.log"
 }
 
-for dataset in "${DATASETS[@]}"; do
-    run_profile "$dataset" nw -p "$NW_PENALTY"
-    run_profile "$dataset" sw -s "$SW_GAP_OPEN" -e "$SW_GAP_EXTEND"
-    run_profile "$dataset" ga -s "$GA_GAP_OPEN" -e "$GA_GAP_EXTEND"
+for i in "${!DATASETS[@]}"; do
+    dataset="${DATASETS[$i]}"
+    flag="${FLAGS[$i]}"
+    args=()
+    if [[ -n "$flag" ]]; then
+        read -r -a flag_args <<< "$flag"
+        args+=("${flag_args[@]}")
+    fi
+    run_profile "$dataset" nw -p "$NW_PENALTY" "${args[@]}"
+    run_profile "$dataset" ga -s "$GA_GAP_OPEN" -e "$GA_GAP_EXTEND" "${args[@]}"
+    run_profile "$dataset" sw -s "$SW_GAP_OPEN" -e "$SW_GAP_EXTEND" "${args[@]}"
 done
 
 mapfile -t PROFILES < <(find "$GENERATED_DIR" -maxdepth 1 -type f -name '*.prof' -print | sort)
@@ -129,10 +137,6 @@ if [[ ${#PROFILES[@]} -eq 0 ]]; then
 fi
 
 llvm-profdata merge --sample --output="$PROFILE_DIR/combined.prof" "${PROFILES[@]}"
-
-echo
-echo "Combined profile:"
-llvm-profdata show --sample "$PROFILE_DIR/combined.prof"
 
 cmake --preset autofdo
 cmake --build "$BUILD_FINAL" -j"$JOBS"
