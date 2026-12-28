@@ -386,15 +386,24 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 	struct acc acc = dp_pair(R, W, p, v, b->in->seqs + m.off, m.len);
 	s32 opn = rules_opn(R), ext = rules_ext(R);
 	if (rules_diff(R, W)) {
-		u16 half[2][VBYTES / 2];
+		u16 half[2][VBYTES / 2], lane[VBYTES];
 		memcpy(half[0], &acc.even, sizeof(acc.even));
 		memcpy(half[1], &acc.odd, sizeof(acc.odd));
-		for (u32 l = 0; l < v->count; l++) {
-			s32 len = (s32)v->len[l];
-			score[l] = (s32)half[l & 1][l >> 1] -
-				   (len + 1) * (ext - opn) +
-				   ext * ((s32)m.len + len);
+		for (u32 l = 0; l < VBYTES / 2; l++) {
+			lane[2 * l] = half[0][l];
+			lane[2 * l + 1] = half[1][l];
 		}
+		s32 base = ext * (s32)m.len - (ext - opn);
+		for (u32 l = 0; l < VBYTES; l++)
+			score[l] = lane[l] + base + opn * (s32)v->len[l];
+		return;
+	}
+
+	if (R.local && W == W08) {
+		u8 best[VBYTES];
+		memcpy(best, &acc.best, sizeof(best));
+		for (u32 l = 0; l < VBYTES; l++)
+			score[l] = best[l];
 		return;
 	}
 
