@@ -49,6 +49,7 @@ if(IS_MINGW)
                                     "$<LINK_ONLY:libaec::aec-static>")
   set_property(TARGET hdf5-static PROPERTY INTERFACE_LINK_LIBRARIES
                                            "${_hdf5_libs}")
+  target_compile_definitions(seqalign PRIVATE MINGW_LIBSZ)
 endif()
 
 target_link_libraries(seqalign PRIVATE ${HDF5_TARGET})
