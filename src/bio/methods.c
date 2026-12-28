@@ -157,13 +157,12 @@ INLINE void dp_init(struct rules R, enum width W, void *table)
 		bias = R.local ? 0 : -2 * rules_ext(R);
 		pad = R.local ? (W == W32 ? SCORE_MIN : SCORE_MIN16) : bias;
 	}
-	bool transpose = !R.local && R.gap == LINEAR;
 
 	for (u32 a = 0; a < SUB_DIM; a++) {
 		for (u32 b = 0; b < TABLE_DIM; b++) {
 			s32 v = 0;
 			if (b < SUB_DIM)
-				v = (transpose ? SUB[b][a] : SUB[a][b]) + bias;
+				v = SUB[a][b] + bias;
 			else if (b == SUB_DIM)
 				v = pad;
 			u32 at = a * TABLE_DIM + b;
