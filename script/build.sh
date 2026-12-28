@@ -4,6 +4,7 @@ set -euo pipefail
 BASE_ARCHS=("native")
 BUILD_DIR="${PWD}/build"
 CMAKE="cmake"
+COMPILER_ARGS=()
 mkdir -p "${BUILD_DIR}"
 
 for arg in "$@"; do
@@ -16,12 +17,7 @@ done
 if [[ "$OSTYPE" == "linux-gnu"* ]]; then
     for arg in "$@"; do
         if [[ "$arg" == "cross" || "$arg" == "mingw" ]]; then
-            CMAKE="x86_64-w64-mingw32-cmake"
-            if ! command -v $CMAKE &> /dev/null; then
-                echo ""
-                echo "$CMAKE not detected. Will not build anything."
-                exit 1
-            fi
+            COMPILER_ARGS=(--toolchain "${PWD}/script/BuildMingwClang.cmake")
             break
         fi
     done
@@ -47,7 +43,8 @@ for arch in "${BASE_ARCHS[@]}"; do
     rm -rf "${build_subdir}"
     mkdir -p "${build_subdir}"
 
-    $CMAKE -S . -B "${build_subdir}" -G Ninja -DARCH_LEVEL="${arch}"
+    cmake -S . -B "${build_subdir}" -G Ninja -DARCH_LEVEL="${arch}" \
+        ${COMPILER_ARGS[@]+"${COMPILER_ARGS[@]}"}
     cmake --build "${build_subdir}" -- -j $(nproc)
     (cd "${build_subdir}" && cpack)
 done
