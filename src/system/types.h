@@ -39,6 +39,27 @@ constexpr uhz UHZ_MAX = UINT16_MAX;
 typedef int16_t snz;
 constexpr snz SNZ_MIN = INT16_MIN;
 
+struct meta {
+	uhz off;
+	uhz len;
+};
+
+constexpr uhz SUB_DIM = 24;
+constexpr uhz LUT_SIZE = 1 << 7;
+
+constexpr shz SCORE_MIN = SHZ_MIN / 2;
+constexpr snz SCORE_MIN_N = SNZ_MIN / 2;
+
+constexpr uhz SEQ_N_MIN = 2;
+constexpr uhz SEQ_LEN_MIN = 1;
+constexpr uhz SEQ_LEN_MAX = UHZ_MAX - 1;
+
+#define LEN_BAD(l) (l < SEQ_LEN_MIN || l > SEQ_LEN_MAX)
+#define SEQ_BAD(s) (!*s)
+
+constexpr usz WINDOW_MIN = 64;
+constexpr usz WINDOW_MAX = 1024;
+
 #if defined(__AVX512BW__)
 #define VBYTES 64
 #elif defined(__AVX2__)

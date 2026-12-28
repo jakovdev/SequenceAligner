@@ -7,7 +7,6 @@
 #include <string.h>
 #include <strings.h>
 
-#include "bio/method.h"
 #include "system/os.h"
 #include "util/benchmark.h" /* TEMP */
 #include "util/macros.h"

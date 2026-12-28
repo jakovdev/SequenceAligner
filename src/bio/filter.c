@@ -4,7 +4,6 @@
 #include <stdatomic.h>
 #include <string.h>
 
-#include "bio/method.h"
 #include "io/input.h"
 #include "system/os.h"
 #include "util/benchmark.h"

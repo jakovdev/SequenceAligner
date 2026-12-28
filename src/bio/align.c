@@ -4,6 +4,7 @@
 #include <print.h>
 #include <progress.h>
 #include <stdatomic.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -104,8 +105,7 @@ bool align_cpu(struct input in, struct output out)
 		usz n = min(num - base, window);
 		window_sort(in.meta, base, n, keys);
 		for (usz k = 0; k < n; k++) {
-			usz pos = base + k;
-			struct group *g = &groups.list[pos / lanes];
+			struct group *g = &groups.list[(base + k) / lanes];
 			uhz i = (uhz)keys[k];
 			uhz len = in.meta[i].len;
 			uhz lane = g->count++;

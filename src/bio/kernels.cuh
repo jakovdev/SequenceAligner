@@ -5,7 +5,7 @@
 extern "C" {
 #endif
 
-#include "bio/method.h"
+#include "system/types.h"
 
 constexpr uhz TILE_ROWS = 4;
 constexpr uhz PROF_CODES = 32;

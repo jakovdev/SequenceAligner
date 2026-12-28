@@ -7,6 +7,7 @@
 
 #include "bio/align.h"
 #include "bio/kernels.cuh"
+#include "bio/method.h"
 #include "io/input.h"
 #include "io/output.h"
 #include "system/os.h"
