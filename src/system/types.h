@@ -42,10 +42,4 @@ constexpr u32 WINDOW_MAX = 1024;
 #error "Unsupported architecture"
 #endif
 
-#ifndef _WIN32
-#define SECTION(type, name) aligned(alignof(type)), section(name), used, retain
-#else
-#define SECTION(type, name) aligned(alignof(type)), section(name), used
-#endif
-
 #endif /* SYSTEM_TYPES_H */

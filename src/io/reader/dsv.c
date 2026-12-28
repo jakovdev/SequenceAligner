@@ -36,7 +36,7 @@ static const u8 *dsv_skip(const u8 table[static UINT8_MAX + 1], const u8 *p,
 	return p;
 }
 
-static enum reader_result read_dsv(struct reader r, struct input *in)
+static enum reader_result read_dsv(struct read r, struct input *in)
 {
 	pverbm("Trying out DSV reader");
 	const struct dsv_pair *pair = DSV_PAIRS;

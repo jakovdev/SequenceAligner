@@ -3,20 +3,24 @@
 
 #include "io/input.h"
 
-struct reader {
+struct read {
 	u8 *file;
 	const u8 *fend;
 	const char *ext;
 };
 
 enum reader_result { READER_SUCCESS, READER_ERROR, READER_UNSUPPORTED };
-extern const struct readers {
-	enum reader_result (*const read)(struct reader, struct input *);
-} __start_readers[], __stop_readers[];
+struct reader {
+	enum reader_result (*const read)(struct read, struct input *);
+	struct reader *next;
+};
 
-#define READER_REGISTER(NAME, READER)                               \
-	static const struct readers __reader_##NAME __attribute__(( \
-		SECTION(struct readers, "readers"))) = { .read = READER }
+#define READER_REGISTER(ID, READER)                            \
+	static struct reader reader_##ID = { .read = READER }; \
+	[[gnu::constructor]] static void register_##ID(void)   \
+	{                                                      \
+		reader_register(&reader_##ID);                 \
+	}
 
 enum : u8 { CH_BAD, CH_SKIP, CH_CORRUPT, CH_END, CH_QUOTE, CH_LETTER };
 
@@ -26,5 +30,7 @@ void reader_table(u8 table[static UINT8_MAX + 1]);
 bool reader_push(struct input *in, u32 len);
 
 bool sequence_length_limit(u32 len);
+
+void reader_register(struct reader *reader);
 
 #endif /* IO_READER_H */

@@ -5,13 +5,19 @@
 #include "io/output.h"
 
 enum writer_result { WRITER_SUCCESS, WRITER_ERROR, WRITER_UNSUPPORTED };
-extern const struct writers {
+struct writer {
 	enum writer_result (*const write)(struct output, struct input,
 					  const char *);
-} __start_writers[], __stop_writers[];
+	struct writer *next;
+};
 
-#define WRITER_REGISTER(NAME, WRITER)                               \
-	static const struct writers __writer_##NAME __attribute__(( \
-		SECTION(struct writers, "writers"))) = { .write = WRITER }
+#define WRITER_REGISTER(ID, WRITER)                             \
+	static struct writer writer_##ID = { .write = WRITER }; \
+	[[gnu::constructor]] static void register_##ID(void)    \
+	{                                                       \
+		writer_register(&writer_##ID);                  \
+	}
+
+void writer_register(struct writer *writer);
 
 #endif /* IO_OUTPUT_H */

@@ -7,7 +7,7 @@ static const char *EXTS[] = {
 	"fasta", "fa", "fas", "fna", "ffn", "faa", "frn", "mpfa", nullptr,
 };
 
-static enum reader_result read_fasta(struct reader r, struct input *in)
+static enum reader_result read_fasta(struct read r, struct input *in)
 {
 	pverbm("Trying out FASTA reader");
 	const char **ext = EXTS;

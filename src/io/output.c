@@ -12,6 +12,13 @@
 
 static bool disable_output;
 static const char *OUTPUT_PATH;
+static struct writer *writers, **writers_tail = &writers;
+
+void writer_register(struct writer *writer)
+{
+	*writers_tail = writer;
+	writers_tail = &writer->next;
+}
 
 bool output_load(struct output *out, struct input in)
 {
@@ -53,9 +60,9 @@ bool output_flush(struct output out, struct input in)
 
 	psection("Writing Similarity Matrix");
 	pverb("Trying out writers for %s", file_name(OUTPUT_PATH));
-	for (auto s = __start_writers; s < __stop_writers; s++) {
+	for (const struct writer *w = writers; w; w = w->next) {
 		bench_output_start();
-		switch (s->write(out, in, OUTPUT_PATH)) {
+		switch (w->write(out, in, OUTPUT_PATH)) {
 		case WRITER_UNSUPPORTED:
 			continue;
 		case WRITER_SUCCESS:

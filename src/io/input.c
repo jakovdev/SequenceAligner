@@ -14,6 +14,7 @@
 
 constexpr usz INPUT_META_ICAP = 4 * KiB;
 
+static struct reader *readers, **readers_tail = &readers;
 static const char *INPUT_PATH;
 bool filter(struct input *);
 
@@ -28,6 +29,12 @@ void input_free(struct input *in)
 	free_al(in->meta);
 	free_al(in->seqs);
 	memset(in, 0, sizeof(*in));
+}
+
+void reader_register(struct reader *reader)
+{
+	*readers_tail = reader;
+	readers_tail = &reader->next;
 }
 
 void reader_table(u8 table[static UINT8_MAX + 1])
@@ -102,8 +109,8 @@ bool input_load(struct input *in)
 		return false;
 
 	pverbm("Trying out readers for %s", name);
-	for (auto s = __start_readers; s < __stop_readers; s++) {
-		switch (s->read((struct reader){ file, fend, dot + 1 }, in)) {
+	for (const struct reader *r = readers; r; r = r->next) {
+		switch (r->read((struct read){ file, fend, dot + 1 }, in)) {
 		case READER_UNSUPPORTED:
 			continue;
 		case READER_SUCCESS:
