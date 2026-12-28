@@ -58,7 +58,7 @@ static enum reader_result read_fasta(struct reader r, struct input *in)
 				perr("Sequence #%u is corrupted", in->num + 1);
 			return READER_ERROR;
 		}
-		if (!reader_push(in, (uhz)(w - seq)))
+		if (!reader_push(in, (u32)(w - seq)))
 			return READER_ERROR;
 		*w++ = '\0';
 	}

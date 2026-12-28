@@ -135,7 +135,7 @@ bool cuda_disable;
 
 static void cuda_free(void)
 {
-	for (uhz b = 0; b < 2; b++) {
+	for (u32 b = 0; b < 2; b++) {
 		cuEventDestroy(cu.launch[b]);
 		cuEventDestroy(cu.copy[b]);
 		cuEventDestroy(cu.timer[b]);
@@ -202,7 +202,7 @@ static struct arg_callback cuda_init(void)
 	}
 	CALL(cuStreamCreate(&cu.compute, CU_STREAM_DEFAULT));
 	CALL(cuStreamCreate(&cu.memory, CU_STREAM_DEFAULT));
-	for (uhz b = 0; b < 2; b++) {
+	for (u32 b = 0; b < 2; b++) {
 		CALL(cuEventCreate(&cu.launch[b], CU_EVENT_DISABLE_TIMING));
 		CALL(cuEventCreate(&cu.copy[b], CU_EVENT_DISABLE_TIMING));
 		CALL(cuEventCreate(&cu.timer[b], 0));
@@ -253,11 +253,11 @@ static CUresult cuda_kernel_launch(const struct cuda_launch *l)
 	} while (0)
 
 	struct kernel_args args = {
-		.scores = (shz *)l->scores,
+		.scores = (s32 *)l->scores,
 		.edges = (void *)l->edges,
 		.prof = (int *)l->prof,
-		.first = (uhz)l->first,
-		.cols = (uhz)(l->end - l->first),
+		.first = (u32)l->first,
+		.cols = (u32)(l->end - l->first),
 		.start = alignments(l->first),
 		.count = alignments(l->end) - alignments(l->first),
 	};
@@ -325,7 +325,7 @@ bool align_cuda(struct input in, struct output out)
 	memcpy(C.sub, SUB, sizeof(SUB));
 
 	bool fits = true;
-	for (uhz s = 0; s < SUB_DIM * SUB_DIM; s++)
+	for (u32 s = 0; s < SUB_DIM * SUB_DIM; s++)
 		fits &= C.sub[s] >= INT8_MIN && C.sub[s] <= INT8_MAX;
 	if (!fits) {
 		perr("Substitution matrix scores exceed CUDA limits");
@@ -336,14 +336,14 @@ bool align_cuda(struct input in, struct output out)
 	bool success = false;
 	usz num = in.num;
 	usz pairs = alignments(num);
-	shz *mat = out.matrix;
-	uhz nb = 0;
+	s32 *mat = out.matrix;
+	u32 nb = 0;
 	CUdeviceptr codes = {}, meta = {}, order = {}, edges = {}, prof = {};
 	CUdeviceptr scores[2] = {};
 
 	usz codes_size;
 	u8 *h_codes = sequences_encode(in, &codes_size);
-	uhz *h_order = malloc(byteof(h_order, num));
+	u32 *h_order = malloc(byteof(h_order, num));
 	if (!h_codes || !h_order) {
 		perr("Out of memory for CUDA Sequence Alignment");
 		goto cuda_error;
@@ -354,7 +354,7 @@ bool align_cuda(struct input in, struct output out)
 		usz n = min(WINDOW_MAX, num - base);
 		window_sort(in.meta, base, n, keys);
 		for (usz k = 0; k < n; k++)
-			h_order[base + k] = (uhz)keys[k];
+			h_order[base + k] = (u32)keys[k];
 	}
 
 	CALL(cuMemAlloc(&meta, byteof(in.meta, num)));
@@ -364,7 +364,7 @@ bool align_cuda(struct input in, struct output out)
 	CALL(cuMemcpyHtoD(order, h_order, byteof(h_order, num)));
 	CALL(cuMemcpyHtoD(codes, h_codes, codes_size));
 	C.meta = (struct meta *)meta;
-	C.order = (uhz *)order;
+	C.order = (u32 *)order;
 	C.codes = (u8 *)codes;
 	CALL(cuMemcpyHtoD(cu.constants, &C, sizeof(C)));
 
@@ -420,7 +420,7 @@ bool align_cuda(struct input in, struct output out)
 		c[v] = threads < (usz)cu.block[v] ? FLT_MAX : 0;
 
 	bool tune = pairs / probe_min_ratio >= probe_pairs;
-	for (uhz round = 0; tune && round < 3; round++) {
+	for (u32 round = 0; tune && round < 3; round++) {
 		run.first = max((usz)(probe_at[round] * (double)num), 1);
 		run.end = cuda_batch_end(in, run.first, limits);
 		if (!round) /* warmup */
@@ -451,7 +451,7 @@ bool align_cuda(struct input in, struct output out)
 	run.wait_ms = nullptr;
 	limits.min_pairs = threads * 4;
 	limits.max_cells = batch_cells;
-	uhz active = 0;
+	u32 active = 0;
 	usz done_at = 0, done = 0;
 	for (usz first = 1; first < num; first = run.end) {
 		usz off = alignments(first);
@@ -469,7 +469,7 @@ bool align_cuda(struct input in, struct output out)
 		CALL(cuEventRecord(cu.launch[active], cu.compute));
 
 		if (done) {
-			uhz prev = active ^ 1;
+			u32 prev = active ^ 1;
 			CALL(cuStreamWaitEvent(cu.memory, cu.launch[prev], 0));
 			CALL(cuMemcpyDtoHAsync(mat + done_at, scores[prev],
 					       byteof(mat, done), cu.memory));
@@ -492,7 +492,7 @@ cuda_error:
 	if (!success)
 		cuCtxSynchronize();
 	progress_end(success);
-	for (uhz b = 0; b < nb; b++)
+	for (u32 b = 0; b < nb; b++)
 		cuMemFree(scores[b]);
 	cuMemFree(prof);
 	cuMemFree(edges);

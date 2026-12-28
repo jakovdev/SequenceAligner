@@ -516,11 +516,11 @@ static struct {
 	pthread_mutex_t mutex;
 	pthread_cond_t work;
 	pthread_cond_t done;
-	uhz count;
-	uhz pending;
+	u32 count;
+	u32 pending;
 	void (*fn)(void *);
 	void *arg;
-	uhz generation;
+	u32 generation;
 	bool stop;
 } pool;
 
@@ -531,7 +531,7 @@ static void cleanup_threads(void)
 	pthread_cond_broadcast(&pool.work);
 	pthread_mutex_unlock(&pool.mutex);
 
-	for (uhz i = 0; i < pool.count; i++) {
+	for (u32 i = 0; i < pool.count; i++) {
 #ifdef _WIN32
 		WaitForSingleObject(pool.threads[i], INFINITE);
 		CloseHandle(pool.threads[i]);
@@ -550,7 +550,7 @@ static void cleanup_threads(void)
 
 static THREAD_RET worker(void *)
 {
-	uhz generation = 0;
+	u32 generation = 0;
 	while (true) {
 		pthread_mutex_lock(&pool.mutex);
 		while (!pool.stop && generation == pool.generation)
@@ -596,7 +596,7 @@ static struct arg_callback validate_threads(void)
 #endif
 	THREAD_NUM = n < 1 ? 1 : n;
 thread_pool:
-	uhz count = THREAD_NUM - 1;
+	u32 count = THREAD_NUM - 1;
 	if (!count)
 		return ARG_VALID();
 
@@ -608,7 +608,7 @@ thread_pool:
 	pthread_mutex_init(&pool.mutex, NULL);
 	pthread_cond_init(&pool.work, NULL);
 	pthread_cond_init(&pool.done, NULL);
-	for (uhz i = 0; i < count; i++) {
+	for (u32 i = 0; i < count; i++) {
 #ifdef _WIN32
 		uintptr_t h = _beginthreadex(NULL, 0, worker, NULL, 0, NULL);
 		if (!h)

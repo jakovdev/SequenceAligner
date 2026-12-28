@@ -6,9 +6,9 @@
 
 #include "util/macros.h"
 
-constexpr uhz TABLE_DIM = 32;
-constexpr uhz STRIPE_MAX = 8;
-constexpr usz TABLE_BYTES = (SUB_DIM * TABLE_DIM * sizeof(shz) + 63) / 64 * 64;
+constexpr u32 TABLE_DIM = 32;
+constexpr u32 STRIPE_MAX = 8;
+constexpr usz TABLE_BYTES = (SUB_DIM * TABLE_DIM * sizeof(s32) + 63) / 64 * 64;
 
 struct rules {
 	enum gap_model gap;
@@ -28,8 +28,8 @@ struct region {
 struct view {
 	const u8 *letters;
 	usz stride;
-	const uhz *idx, *len;
-	uhz count, len_min, len_max;
+	const u32 *idx, *len;
+	u32 count, len_min, len_max;
 };
 
 struct dp {
@@ -45,20 +45,20 @@ struct acc {
 	vecu even, odd;
 };
 
-static void range_sub(shz *lo, shz *hi)
+static void range_sub(s32 *lo, s32 *hi)
 {
 	*lo = *hi = SUB[0][0];
-	for (uhz a = 0; a < SUB_DIM; a++) {
-		for (uhz b = 0; b < SUB_DIM; b++) {
+	for (u32 a = 0; a < SUB_DIM; a++) {
+		for (u32 b = 0; b < SUB_DIM; b++) {
 			*lo = min(*lo, SUB[a][b]);
 			*hi = max(*hi, SUB[a][b]);
 		}
 	}
 }
 
-static shz bias_local(void)
+static s32 bias_local(void)
 {
-	shz lo, hi;
+	s32 lo, hi;
 	range_sub(&lo, &hi);
 	return -min(lo, 0);
 }
@@ -68,19 +68,19 @@ INLINE bool rules_diff(struct rules R, enum width W)
 	return W == W08 && !R.local;
 }
 
-INLINE shz rules_opn(struct rules R)
+INLINE s32 rules_opn(struct rules R)
 {
 	return R.gap == LINEAR ? GAP_PEN : GAP_OPN;
 }
 
-INLINE shz rules_ext(struct rules R)
+INLINE s32 rules_ext(struct rules R)
 {
 	return R.gap == LINEAR ? GAP_PEN : GAP_EXT;
 }
 
 static bool rules_w16(struct rules R, u32 len)
 {
-	shz lo, hi;
+	s32 lo, hi;
 	range_sub(&lo, &hi);
 	u64 m = (u64)max(llabs(lo), llabs(hi));
 	u64 p = R.gap == AFFINE ? (u64)max(llabs(GAP_OPN), llabs(GAP_EXT)) :
@@ -90,7 +90,7 @@ static bool rules_w16(struct rules R, u32 len)
 
 static bool rules_w08(struct rules R, u32 len)
 {
-	shz lo, hi;
+	s32 lo, hi;
 	range_sub(&lo, &hi);
 	if (R.local)
 		return hi - min(lo, 0) <= INT8_MAX;
@@ -149,7 +149,7 @@ static usz dp_region_local(u32 max_len)
 
 INLINE void dp_init(struct rules R, enum width W, void *table)
 {
-	shz bias, pad;
+	s32 bias, pad;
 	if (W == W08) {
 		bias = R.local ? bias_local() : -2 * rules_opn(R);
 		pad = 0;
@@ -159,16 +159,16 @@ INLINE void dp_init(struct rules R, enum width W, void *table)
 	}
 	bool transpose = !R.local && R.gap == LINEAR;
 
-	for (uhz a = 0; a < SUB_DIM; a++) {
-		for (uhz b = 0; b < TABLE_DIM; b++) {
-			shz v = 0;
+	for (u32 a = 0; a < SUB_DIM; a++) {
+		for (u32 b = 0; b < TABLE_DIM; b++) {
+			s32 v = 0;
 			if (b < SUB_DIM)
 				v = (transpose ? SUB[b][a] : SUB[a][b]) + bias;
 			else if (b == SUB_DIM)
 				v = pad;
-			uhz at = a * TABLE_DIM + b;
+			u32 at = a * TABLE_DIM + b;
 			if (W == W32)
-				((shz *)table)[at] = v;
+				((s32 *)table)[at] = v;
 			else if (W == W16)
 				((s16 *)table)[at] = (s16)v;
 			else
@@ -218,9 +218,9 @@ INLINE void dp_cell(struct rules R, enum width W, const struct dp *p, vec s,
 	*hl = v;
 }
 
-INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
+INLINE void dp_stripe(struct rules R, enum width W, u32 S, u32 c0,
 		      const struct dp *p, const struct view *v, const u8 *query,
-		      uhz len, struct acc *acc)
+		      u32 len, struct acc *acc)
 {
 	bool diff = rules_diff(R, W);
 	bool affine = R.gap == AFFINE;
@@ -229,13 +229,13 @@ INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
 	vec diag = vsplat(W, 0), top = diag;
 
 	if (edge_row) {
-		shz step = vlane(W, p->step, 0);
-		top = vadd(W, p->first, vsplat(W, ((shz)c0 - 1) * step));
+		s32 step = vlane(W, p->step, 0);
+		top = vadd(W, p->first, vsplat(W, ((s32)c0 - 1) * step));
 		if (c0)
 			diag = top;
 	}
 #pragma GCC unroll 8
-	for (uhz k = 0; k < S; k++) {
+	for (u32 k = 0; k < S; k++) {
 		e[k] = diff ? vsplat(W, 0) : score_min(W);
 		if (edge_row) {
 			top = vadd(W, top, p->step);
@@ -247,7 +247,7 @@ INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
 
 	struct cell *restrict edge = p->edge;
 	vec best = acc->best;
-	for (uhz row = 0; row < len; row++) {
+	for (u32 row = 0; row < len; row++) {
 		const vec *restrict prof =
 			p->prof + (usz)query[row] * v->len_max + c0;
 		vec d = diag;
@@ -257,7 +257,7 @@ INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
 			x = edge[row].x;
 		diag = hl;
 #pragma GCC unroll 8
-		for (uhz k = 0; k < S; k++)
+		for (u32 k = 0; k < S; k++)
 			dp_cell(R, W, p, prof[k], &d, &h[k], &e[k], &hl, &x,
 				&best);
 		edge[row].h = hl;
@@ -269,7 +269,7 @@ INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
 	if (diff) {
 		vecu even = acc->even, odd = acc->odd;
 #pragma GCC unroll 8
-		for (uhz k = 0; k < S; k++) {
+		for (u32 k = 0; k < S; k++) {
 			vec bottom = h[k];
 			if (affine) {
 				vec code = vload_codes(
@@ -281,16 +281,16 @@ INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
 		acc->even = even;
 		acc->odd = odd;
 	} else if (!R.local && v->len_min <= c0 + S) {
-		vec rel = vsub(W, p->lenm1, vsplat(W, (shz)c0));
+		vec rel = vsub(W, p->lenm1, vsplat(W, (s32)c0));
 #pragma GCC unroll 8
-		for (uhz k = 0; k < S; k++)
+		for (u32 k = 0; k < S; k++)
 			acc->res = vor_if_eq(W, acc->res, h[k], rel,
-					     vsplat(W, (shz)k));
+					     vsplat(W, (s32)k));
 	}
 }
 
 INLINE struct acc dp_pair(struct rules R, enum width W, const struct dp *p,
-			  const struct view *v, const u8 *query, uhz len)
+			  const struct view *v, const u8 *query, u32 len)
 {
 	if (LEN_BAD(len) || LEN_BAD(v->len_max))
 		unreachable_release();
@@ -298,7 +298,7 @@ INLINE struct acc dp_pair(struct rules R, enum width W, const struct dp *p,
 	bool diff = rules_diff(R, W);
 	bool edge_col = !R.local && R.gap == AFFINE && !diff;
 	vec left = edge_col ? p->first : vsplat(W, 0);
-	for (uhz row = 0; row < len; row++) {
+	for (u32 row = 0; row < len; row++) {
 		p->edge[row].h = diff && row ? p->opn : left;
 		if (edge_col)
 			left = vadd(W, left, p->step);
@@ -306,12 +306,12 @@ INLINE struct acc dp_pair(struct rules R, enum width W, const struct dp *p,
 			p->edge[row].x = diff ? vsplat(W, 0) : score_min(W);
 	}
 
-	const uhz S = R.local	      ? 6 :
+	const u32 S = R.local	      ? 6 :
 		      diff	      ? (R.gap == LINEAR ? 6 : 4) :
 		      R.gap == LINEAR ? 8 :
 					4;
 	struct acc acc = {};
-	uhz c0 = 0;
+	u32 c0 = 0;
 	for (; v->len_max - c0 > S; c0 += S)
 		dp_stripe(R, W, S, c0, p, v, query, len, &acc);
 	switch (v->len_max - c0) {
@@ -346,7 +346,7 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 	usz row_bytes = TABLE_DIM * (VBYTES / vlanes(W));
 	for (usz col = 0; col < v->len_max; col++) {
 		vec code = vload_codes(W, v->letters + col * v->stride);
-		for (uhz u = 0; u < b->n_used; u++) {
+		for (u32 u = 0; u < b->n_used; u++) {
 			usz a = b->used[u];
 			r->prof[a * v->len_max + col] =
 				vlookup(W, r->table + a * row_bytes, code);
@@ -354,7 +354,7 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 	}
 
 	struct dp p = { .prof = r->prof, .edge = r->edge };
-	shz opn = rules_opn(R);
+	s32 opn = rules_opn(R);
 	if (rules_diff(R, W)) {
 		p.opn = vsplat(W, rules_ext(R) - opn);
 	} else if (R.local && W == W08) {
@@ -366,52 +366,52 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 		p.ext = vsplat(W, GAP_EXT);
 	} else {
 		if (R.gap == AFFINE) {
-			shz o = GAP_OPN, x = GAP_EXT;
+			s32 o = GAP_OPN, x = GAP_EXT;
 			p.opn = vsplat(W, o - x);
 			p.first = vsplat(W, max(o, SCORE_MIN + x) - x);
 			p.step = vsplat(W, max(o, x) - x);
 		}
 		vec lens = {};
-		for (uhz l = 0; l < v->count; l++)
-			vlane_set(W, &lens, l, (shz)v->len[l]);
+		for (u32 l = 0; l < v->count; l++)
+			vlane_set(W, &lens, l, (s32)v->len[l]);
 		p.lenm1 = vsub(W, lens, vsplat(W, 1));
 	}
 	return p;
 }
 
 INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
-		      const struct view *v, const struct dp *p, uhz j,
-		      shz *restrict score)
+		      const struct view *v, const struct dp *p, u32 j,
+		      s32 *restrict score)
 {
 	struct meta m = b->in->meta[j];
 	struct acc acc = dp_pair(R, W, p, v, b->in->seqs + m.off, m.len);
-	shz opn = rules_opn(R), ext = rules_ext(R);
+	s32 opn = rules_opn(R), ext = rules_ext(R);
 	if (rules_diff(R, W)) {
 		u16 half[2][VBYTES / 2];
 		memcpy(half[0], &acc.even, sizeof(acc.even));
 		memcpy(half[1], &acc.odd, sizeof(acc.odd));
-		for (uhz l = 0; l < v->count; l++) {
-			shz len = (shz)v->len[l];
-			score[l] = (shz)half[l & 1][l >> 1] -
+		for (u32 l = 0; l < v->count; l++) {
+			s32 len = (s32)v->len[l];
+			score[l] = (s32)half[l & 1][l >> 1] -
 				   (len + 1) * (ext - opn) +
-				   ext * ((shz)m.len + len);
+				   ext * ((s32)m.len + len);
 		}
 		return;
 	}
 
-	for (uhz l = 0; l < v->count; l++)
+	for (u32 l = 0; l < v->count; l++)
 		score[l] = R.local ?
 				   vlane(W, acc.best, l) :
 				   vlane(W, acc.res, l) +
-					   ext * ((shz)m.len + (shz)v->len[l]);
+					   ext * ((s32)m.len + (s32)v->len[l]);
 }
 
 INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
-		     const struct view *v, uhz j, void *m, shz *score)
+		     const struct view *v, u32 j, void *m, s32 *score)
 {
 	struct region r = region(m, b->in->max);
 	dp_init(R, W, r.table);
-	for (uhz l0 = 0; l0 < v->count; l0 += vlanes(W)) {
+	for (u32 l0 = 0; l0 < v->count; l0 += vlanes(W)) {
 		struct view s = *v;
 		s.letters += l0;
 		s.idx += l0;
@@ -424,7 +424,7 @@ INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
 
 [[gnu::noinline, gnu::cold]]
 static void dp_overflow(struct rules R, const struct batch *b,
-			const struct view *v, uhz j, void *m, shz *score)
+			const struct view *v, u32 j, void *m, s32 *score)
 {
 	if (rules_w16(R, b->in->max))
 		dp_rerun(R, W16, b, v, j, m, score);
@@ -446,18 +446,18 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 		.len_max = g->len_max,
 	};
 	const struct dp p = dp_setup(R, W, b, &v, &r);
-	shz limit = R.local && W == W08 ? UINT8_MAX - vlane(W, p.bias, 0) : 0;
+	s32 limit = R.local && W == W08 ? UINT8_MAX - vlane(W, p.bias, 0) : 0;
 
-	for (uhz q = 0; q < b->n; q++) {
-		uhz j = b->lo + q;
+	for (u32 q = 0; q < b->n; q++) {
+		u32 j = b->lo + q;
 		if (g->idx_min >= j)
 			continue;
-		shz score[LANES_08];
+		s32 score[LANES_08];
 		dp_scores(R, W, b, &v, &p, j, score);
 
 		if (R.local && W == W08) {
 			bool over = false;
-			for (uhz l = 0; l < v.count; l++)
+			for (u32 l = 0; l < v.count; l++)
 				over |= score[l] >= limit;
 			if (over)
 				dp_overflow(R, b, &v, j,
@@ -466,8 +466,8 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 
 		if (!b->matrix)
 			continue;
-		shz *restrict row = b->matrix + (usz)j * (j - 1) / 2;
-		for (uhz l = 0; l < v.count; l++)
+		s32 *restrict row = b->matrix + alignments((u64)j);
+		for (u32 l = 0; l < v.count; l++)
 			if (v.idx[l] < j)
 				row[v.idx[l]] = score[l];
 	}

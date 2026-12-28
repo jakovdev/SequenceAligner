@@ -22,7 +22,7 @@ bool output_load(struct output *out, struct input in)
 	pverb("Using %u sequences for output", in.num);
 
 	pinfo("Similarity Matrix dimensions: %u x %u", in.num, in.num);
-	usz bytes = byteof(out->matrix, alignments((usz)in.num));
+	usz bytes = byteof(out->matrix, alignments((u64)in.num));
 	bool tmpf = bytes > memory_cpu() * 3 / 4;
 	double usage = (double)bytes / (double)MiB;
 	const char *unit = "MiB";

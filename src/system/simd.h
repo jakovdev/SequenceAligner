@@ -35,12 +35,12 @@ typedef union {
 	v8 r8;
 } vec;
 
-INLINE uhz vlanes(enum width W)
+INLINE u32 vlanes(enum width W)
 {
 	return W == W32 ? LANES_32 : W == W16 ? LANES_16 : LANES_08;
 }
 
-INLINE vec vsplat(enum width W, shz x)
+INLINE vec vsplat(enum width W, s32 x)
 {
 	if (W == W32)
 		return (vec){ .r32 = (v32){} + x };
@@ -49,12 +49,12 @@ INLINE vec vsplat(enum width W, shz x)
 	return (vec){ .r8 = (v8){} + (u8)x };
 }
 
-INLINE shz vlane(enum width W, vec v, uhz l)
+INLINE s32 vlane(enum width W, vec v, u32 l)
 {
 	return W == W32 ? v.r32[l] : W == W16 ? v.r16[l] : v.r8[l];
 }
 
-INLINE void vlane_set(enum width W, vec *v, uhz l, shz x)
+INLINE void vlane_set(enum width W, vec *v, u32 l, s32 x)
 {
 	if (W == W32)
 		v->r32[l] = x;
@@ -219,7 +219,7 @@ INLINE vec simd_lookup08(const u8 *row, vec code)
 						   _mm256_slli_epi16(c, 3)) };
 #else
 	vec v;
-	for (uhz l = 0; l < LANES_08; l++)
+	for (u32 l = 0; l < LANES_08; l++)
 		v.r8[l] = row[code.r8[l]];
 	return v;
 #endif
@@ -248,13 +248,13 @@ INLINE vec simd_lookup16(const s16 *row, vec code)
 	return (vec){ .r16 = (v16)_mm256_blendv_epi8(lo, hi, b4) };
 #else
 	vec v;
-	for (uhz l = 0; l < LANES_16; l++)
+	for (u32 l = 0; l < LANES_16; l++)
 		v.r16[l] = row[code.r16[l]];
 	return v;
 #endif
 }
 
-INLINE vec simd_lookup32(const shz *row, vec code)
+INLINE vec simd_lookup32(const s32 *row, vec code)
 {
 #if defined(__AVX512BW__)
 	return (vec){ .r32 = (v32)_mm512_permutex2var_epi32(
@@ -274,7 +274,7 @@ INLINE vec simd_lookup32(const shz *row, vec code)
 	return (vec){ .r32 = (v32)_mm256_blendv_ps(lo, hi, b4) };
 #else
 	vec v;
-	for (uhz l = 0; l < LANES_32; l++)
+	for (u32 l = 0; l < LANES_32; l++)
 		v.r32[l] = row[code.r32[l]];
 	return v;
 #endif

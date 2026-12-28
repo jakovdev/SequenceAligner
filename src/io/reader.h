@@ -23,8 +23,8 @@ enum : u8 { CH_BAD, CH_SKIP, CH_CORRUPT, CH_END, CH_QUOTE, CH_LETTER };
 void reader_table(u8 table[static UINT8_MAX + 1]);
 
 [[gnu::nonnull]]
-bool reader_push(struct input *in, uhz len);
+bool reader_push(struct input *in, u32 len);
 
-bool sequence_length_limit(uhz len);
+bool sequence_length_limit(u32 len);
 
 #endif /* IO_READER_H */

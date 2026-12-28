@@ -5,8 +5,8 @@
 
 struct input;
 struct output {
-	shz *restrict matrix;
-	uhz dim;
+	s32 *restrict matrix;
+	u32 dim;
 };
 
 [[gnu::nonnull]]

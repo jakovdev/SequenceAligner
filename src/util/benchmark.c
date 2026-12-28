@@ -102,18 +102,18 @@ void bench_total_print(const struct input *input)
 		return;
 
 	struct input in = *input;
-	uhz in_min = in.meta[0].len;
+	u32 in_min = in.meta[0].len;
 	double sum_sq = 0.0;
-	for (uhz i = 0; i < in.num; i++) {
-		uhz len = in.meta[i].len;
+	for (u32 i = 0; i < in.num; i++) {
+		u32 len = in.meta[i].len;
 		sum_sq += (double)len * (double)len;
 		if (len < in_min)
 			in_min = len;
 	}
 
-	uhz sum = in.meta[in.num - 1].off + in.meta[in.num - 1].len + 1;
+	u32 sum = in.meta[in.num - 1].off + in.meta[in.num - 1].len + 1;
 	float average_length = (float)sum / (float)in.num - 1.0f;
-	double alignments = (double)alignments((usz)in.num);
+	double alignments = (double)alignments((u64)in.num);
 	double dp_cells = ((double)sum * (double)sum - sum_sq) / 2.0;
 	double aps = alignments / g_times.align;
 

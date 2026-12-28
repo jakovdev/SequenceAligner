@@ -6,9 +6,9 @@
 #include <string.h>
 #include <strings.h>
 
-shz GAP_PEN;
-shz GAP_OPN;
-shz GAP_EXT;
+s32 GAP_PEN;
+s32 GAP_OPN;
+s32 GAP_EXT;
 
 static struct aligner *aligners, **aligners_tail = &aligners;
 const struct aligner *ALIGNER;
@@ -64,7 +64,7 @@ ARGUMENT(align_method) = {
 	.help_order = ARG_ORDER_AFTER(&substitution_matrix),
 };
 
-ARG_PARSE_L(parse_gap_value, 10, shz, -(shz), 0 <= val && val <= SHZ_MAX,
+ARG_PARSE_L(parse_gap_value, 10, s32, -(s32), 0 <= val && val <= INT32_MAX,
 	    "Gap values must be positive integers")
 
 static struct arg_callback validate_gap_pen(void)

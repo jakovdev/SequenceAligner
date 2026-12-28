@@ -33,8 +33,8 @@ static bool hdf5_ext(const char *path)
 }
 
 struct convert {
-	const shz *tri;
-	shz *buf;
+	const s32 *tri;
+	s32 *buf;
 	usz dim;
 	usz off;
 	usz end;
@@ -44,8 +44,8 @@ struct convert {
 static void convert_worker(void *p)
 {
 	struct convert *c = p;
-	const shz *restrict tri = c->tri;
-	shz *restrict buf = c->buf;
+	const s32 *restrict tri = c->tri;
+	s32 *restrict buf = c->buf;
 	usz dim = c->dim, off = c->off, end = c->end;
 	usz tiles = (dim + TILE_J - 1) / TILE_J;
 begin:
@@ -55,7 +55,7 @@ begin:
 	usz j0 = t * TILE_J;
 	usz j1 = min(j0 + TILE_J, dim);
 	for (usz i = off; i < end; i++) {
-		shz *row = buf + (i - off) * dim;
+		s32 *row = buf + (i - off) * dim;
 		if (j0 < i) {
 			usz hi = min(j1, i);
 			memcpy(row + j0, tri + alignments(i) + j0,
@@ -69,9 +69,9 @@ begin:
 	for (usz ib = off; ib < ilim; ib += TILE_I) {
 		usz ie = min(ib + TILE_I, end);
 		for (usz j = max(j0, ib + 1); j < j1; j++) {
-			const shz *src = tri + alignments(j);
+			const s32 *src = tri + alignments(j);
 			usz imax = min(ie, j);
-			shz *dst = buf + (ib - off) * dim + j;
+			s32 *dst = buf + (ib - off) * dim + j;
 			for (usz i = ib; i < imax; i++, dst += dim)
 				*dst = src[i];
 		}
@@ -103,7 +103,7 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 	hids_create(d, dseq, dmat);
 	hids_create(s, sloc, sseq, smem, smat);
 	const char **sd = nullptr;
-	shz *buf = nullptr;
+	s32 *buf = nullptr;
 
 	hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
 	H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
@@ -139,7 +139,7 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 		perr("Out of memory allocating HDF5 sequence data");
 		goto cleanup;
 	}
-	for (uhz i = 0; i < in.num; i++)
+	for (u32 i = 0; i < in.num; i++)
 		sd[i] = (const char *)(in.seqs + in.meta[i].off);
 
 	if (H5Dwrite(d[dseq], t[tstr], H5S_ALL, H5S_ALL, H5P_DEFAULT, sd) < 0) {

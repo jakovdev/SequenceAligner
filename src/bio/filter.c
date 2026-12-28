@@ -29,11 +29,11 @@ begin:
 	if (cur >= total)
 		return;
 
-	uhz j = (uhz)(cur + 1);
+	u32 j = (u32)(cur + 1);
 	u8 res = STATE_KEPT;
 	struct meta m1 = t->in.meta[j];
 	const u8 *restrict s1 = t->in.seqs + m1.off;
-	for (uhz i = 0; i < j; i++) {
+	for (u32 i = 0; i < j; i++) {
 		u8 state;
 		while (!(state = atomic_load_explicit(&t->states[i],
 						      memory_order_acquire)))
@@ -43,12 +43,12 @@ begin:
 
 		struct meta m2 = t->in.meta[i];
 		const u8 *restrict s2 = t->in.seqs + m2.off;
-		uhz ml = min(m1.len, m2.len);
+		u32 ml = min(m1.len, m2.len);
 		if (LEN_BAD(ml) || SEQ_BAD(s1) || SEQ_BAD(s2))
 			unreachable_release();
 
-		uhz matches = 0;
-		for (uhz k = 0; k < ml; k++)
+		u32 matches = 0;
+		for (u32 k = 0; k < ml; k++)
 			matches += s1[k] == s2[k];
 		if ((float)matches / (float)ml >= t->threshold) {
 			res = STATE_LOST;
@@ -66,7 +66,7 @@ bool filter(struct input *in)
 	if (threshold <= 0.0f)
 		return true;
 
-	uhz num = in->num;
+	u32 num = in->num;
 	_Atomic u8 *states = calloc(num, sizeof(*states));
 	if (!states) {
 		perr("Out of memory during sequence filtering");
@@ -88,7 +88,7 @@ bool filter(struct input *in)
 
 	in->max = 0;
 	in->num = 0;
-	for (uhz read = 0, used = 0; read < num; read++) {
+	for (u32 read = 0, used = 0; read < num; read++) {
 		if (atomic_load_explicit(&states[read], memory_order_relaxed) ==
 		    STATE_LOST)
 			continue;

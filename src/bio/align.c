@@ -13,8 +13,8 @@
 #include "util/benchmark.h"
 #include "util/macros.h"
 
-constexpr uhz QUERY_MIN = 32;
-constexpr uhz QUERY_MAX = 1024;
+constexpr u32 QUERY_MIN = 32;
+constexpr u32 QUERY_MAX = 1024;
 
 struct groups {
 	struct group *list;
@@ -25,7 +25,7 @@ struct groups {
 struct thread_align {
 	struct input in;
 	struct groups groups;
-	shz *matrix;
+	s32 *matrix;
 	usz memory_size;
 	struct kernel kernel;
 	usz queries, blocks;
@@ -61,16 +61,16 @@ begin:
 
 	usz hi = num - cur * queries;
 	usz lo = hi > queries ? hi - queries : 1;
-	batch.lo = (uhz)lo;
-	batch.n = (uhz)(hi - lo);
+	batch.lo = (u32)lo;
+	batch.n = (u32)(hi - lo);
 	bool seen[SUB_DIM] = {};
 	batch.n_used = 0;
-	for (uhz q = 0; q < batch.n; q++) {
+	for (u32 q = 0; q < batch.n; q++) {
 		struct meta m = batch.in->meta[batch.lo + q];
 		const u8 *seq = batch.in->seqs + m.off;
 		if (LEN_BAD(m.len))
 			unreachable_release();
-		for (uhz row = 0; row < m.len; row++) {
+		for (u32 row = 0; row < m.len; row++) {
 			u8 a = seq[row];
 			if (a >= SUB_DIM)
 				unreachable_release();
@@ -95,8 +95,7 @@ bool align_cpu(struct input in, struct output out)
 {
 	bench_align_start();
 	bool success = false;
-	usz csize;
-	u8 *codes = sequences_encode(in, &csize);
+	u8 *codes = sequences_encode(in, nullptr);
 	if (!codes)
 		goto oom_codes;
 	in.seqs = codes;
@@ -110,7 +109,7 @@ bool align_cpu(struct input in, struct output out)
 	if (!groups.list)
 		goto oom_codes;
 
-	usz window = num / 16;
+	u32 window = num / 16;
 	window = min(max(window, WINDOW_MIN), WINDOW_MAX);
 	window &= ~(lanes - 1);
 	u64 keys[WINDOW_MAX];
@@ -119,9 +118,9 @@ bool align_cpu(struct input in, struct output out)
 		window_sort(in.meta, base, n, keys);
 		for (usz k = 0; k < n; k++) {
 			struct group *g = &groups.list[(base + k) / lanes];
-			uhz i = (uhz)keys[k];
-			uhz len = in.meta[i].len;
-			uhz lane = g->count++;
+			u32 i = (u32)keys[k];
+			u32 len = in.meta[i].len;
+			u32 lane = g->count++;
 			g->idx[lane] = i;
 			g->len[lane] = len;
 			if (!lane || i < g->idx_min)
@@ -146,16 +145,16 @@ bool align_cpu(struct input in, struct output out)
 	for (usz n = 0; n < groups.num; n++) {
 		const struct group *g = &groups.list[n];
 		u8 *dst = groups.letters + g->off;
-		for (uhz l = 0; l < g->count; l++) {
+		for (u32 l = 0; l < g->count; l++) {
 			const u8 *src = in.seqs + in.meta[g->idx[l]].off;
 			for (usz c = 0; c < g->len[l]; c++)
 				dst[c * lanes + l] = src[c];
 		}
 	}
 
-	usz queries = ((usz)in.num - 1) / ((usz)THREAD_NUM * 8);
+	usz queries = (num - 1) / ((usz)THREAD_NUM * 8);
 	queries = min(max(queries, QUERY_MIN), QUERY_MAX);
-	usz blocks = ((usz)in.num - 1 + queries - 1) / queries;
+	usz blocks = (num - 1 + queries - 1) / queries;
 	pverb("Running %d threads with:", THREAD_NUM);
 	pverbl("%zu lanes, %zu groups, %zu queries, %zu blocks", lanes,
 	       groups.num, queries, blocks);
@@ -172,7 +171,7 @@ bool align_cpu(struct input in, struct output out)
 	atomic_init(&t.cnt, 0);
 
 	bench_align_end();
-	usz alignments = alignments((usz)in.num);
+	usz alignments = alignments(num);
 	pinfo("Performing %zu pairwise alignments", alignments);
 	progress_start(alignments, THREAD_NUM, "Aligning sequences");
 	bench_align_start();

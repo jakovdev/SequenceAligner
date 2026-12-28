@@ -7,15 +7,15 @@
 
 #include "util/macros.h"
 
-shz LUT[LUT_SIZE];
-shz SUB[SUB_DIM][SUB_DIM];
+s32 LUT[LUT_SIZE];
+s32 SUB[SUB_DIM][SUB_DIM];
 
-static void print_matrix_group(const char *title, uhz count, uhz start)
+static void print_matrix_group(const char *title, u32 count, u32 start)
 {
 	printf("\n%s (%u):\n", title, count);
-	for (uhz i = 0; i < count; i += 5) {
+	for (u32 i = 0; i < count; i += 5) {
 		printf("  ");
-		for (uhz j = i; j < min(i + 5, count); j++)
+		for (u32 j = i; j < min(i + 5, count); j++)
 			printf("%-*s ", NAMES_LONGEST, NAMES[start + j]);
 		putchar('\n');
 	}
@@ -41,11 +41,11 @@ static const char *selected;
 
 static struct arg_callback parse_matrix(const char *str, void *)
 {
-	for (uhz i = 0; i < AMINO_MAT_N + NUCLEO_MAT_N; i++) {
+	for (u32 i = 0; i < AMINO_MAT_N + NUCLEO_MAT_N; i++) {
 		if (strcasecmp(str, NAMES[i]) == 0) {
 			selected = NAMES[i];
-			uhz moff = i * SUB_DIM * SUB_DIM;
-			uhz loff = i >= AMINO_MAT_N ? LUT_SIZE : 0;
+			u32 moff = i * SUB_DIM * SUB_DIM;
+			u32 loff = i >= AMINO_MAT_N ? LUT_SIZE : 0;
 			memcpy(LUT, &LUTS[loff], sizeof(LUT));
 			memcpy(SUB, &SUBS[moff], sizeof(SUB));
 			return ARG_VALID();

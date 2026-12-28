@@ -17,9 +17,9 @@ constexpr usz INPUT_META_ICAP = 4 * KiB;
 static const char *INPUT_PATH;
 bool filter(struct input *);
 
-bool sequence_length_limit(uhz len)
+bool sequence_length_limit(u32 len)
 {
-	shz gap = -GAP_PEN;
+	s32 gap = -GAP_PEN;
 	return gap ? len <= SEQ_LEN_MAX / gap : len <= SEQ_LEN_MAX;
 }
 
@@ -32,7 +32,7 @@ void input_free(struct input *in)
 
 void reader_table(u8 table[static UINT8_MAX + 1])
 {
-	for (uhz i = 0; i <= UINT8_MAX; i++) {
+	for (u32 i = 0; i <= UINT8_MAX; i++) {
 		u8 c = i >= 'a' && i <= 'z' ? i - 'a' + 'A' : i;
 		if (c == '\r' || c == '\n' || c == ' ')
 			table[i] = CH_SKIP;
@@ -45,9 +45,9 @@ void reader_table(u8 table[static UINT8_MAX + 1])
 	}
 }
 
-bool reader_push(struct input *in, uhz len)
+bool reader_push(struct input *in, u32 len)
 {
-	uhz n = in->num;
+	u32 n = in->num;
 	if (!len) {
 		perr("Sequence #%u is empty", n + 1);
 		return false;
@@ -60,7 +60,7 @@ bool reader_push(struct input *in, uhz len)
 	usz off = 0;
 	if (n)
 		off = (usz)in->meta[n - 1].off + in->meta[n - 1].len + 1;
-	if (off + len + 1 > UHZ_MAX) {
+	if (off + len + 1 > UINT32_MAX) {
 		perr("Length overflow after %u sequences", n + 1);
 		return false;
 	}
@@ -78,7 +78,7 @@ bool reader_push(struct input *in, uhz len)
 		in->meta = m;
 	}
 
-	in->meta[n] = (struct meta){ .off = (uhz)off, .len = len };
+	in->meta[n] = (struct meta){ .off = (u32)off, .len = len };
 	in->num = n + 1;
 	in->max = max(in->max, len);
 	return true;
@@ -98,7 +98,7 @@ bool input_load(struct input *in)
 
 	pverb("Copying %s into memory", name);
 	void *fend, *file = copy_file(path, &fend, CACHE_LINE);
-	if (!file || fend - file > UHZ_MAX)
+	if (!file || fend - file > UINT32_MAX)
 		return false;
 
 	pverbm("Trying out readers for %s", name);
@@ -132,7 +132,7 @@ reader_success:
 		return false;
 	}
 
-	uhz sum = in->meta[in->num - 1].off + in->meta[in->num - 1].len + 1;
+	u32 sum = in->meta[in->num - 1].off + in->meta[in->num - 1].len + 1;
 	float average_length = (float)sum / (float)in->num - 1.0f;
 	pinfo("Loaded %u sequences", in->num);
 	pinfol("Average sequence length: %.2f", average_length);
@@ -159,7 +159,7 @@ u8 *sequences_encode(struct input in, usz *size_out)
 	usz bytes = (usz)last.off + last.len + 1;
 
 	u8 lut[LUT_SIZE] = {};
-	for (uhz c = 1; c < LUT_SIZE; c++)
+	for (u32 c = 1; c < LUT_SIZE; c++)
 		lut[c] = (u8)LUT[c];
 
 	u8 *codes = malloc(bytes);
@@ -167,7 +167,8 @@ u8 *sequences_encode(struct input in, usz *size_out)
 		return nullptr;
 	for (usz i = 0; i < bytes; i++)
 		codes[i] = lut[in.seqs[i] & (LUT_SIZE - 1)];
-	*size_out = bytes;
+	if (size_out)
+		*size_out = bytes;
 	return codes;
 }
 

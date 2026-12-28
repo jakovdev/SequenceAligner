@@ -7,12 +7,12 @@ extern "C" {
 
 #include "system/types.h"
 
-constexpr uhz TILE_ROWS = 4;
-constexpr uhz PROF_CODES = 32;
+constexpr u32 TILE_ROWS = 4;
+constexpr u32 PROF_CODES = 32;
 constexpr unsigned PROFILE_BLOCK = 256;
 
 #define profile_row(m, j) (((usz)(m).off + 3 * (usz)(j)) / TILE_ROWS)
-#define profile_tiles(len) (((len) + TILE_ROWS - 1) / TILE_ROWS)
+#define profile_tiles(len) (((usz)(len) + TILE_ROWS - 1) / TILE_ROWS)
 
 #define KERNEL_VARIANTS(X) \
 	X(PROFILE, 20)     \
@@ -30,22 +30,22 @@ constexpr unsigned PROFILE_BLOCK = 256;
 enum kernel_type { KERNEL_PROFILE, KERNEL_DIRECT };
 
 struct kernel_args {
-	shz *scores;
+	s32 *scores;
 	void *edges;
 	int *prof;
-	uhz first, cols;
+	u32 first, cols;
 	usz start, count;
 };
 
 struct constants {
 	struct meta *meta;
-	uhz *order;
+	u32 *order;
 	u8 *codes;
-	uhz num;
-	shz pen;
-	shz opn;
-	shz ext;
-	shz sub[SUB_DIM * SUB_DIM];
+	u32 num;
+	s32 pen;
+	s32 opn;
+	s32 ext;
+	s32 sub[SUB_DIM * SUB_DIM];
 };
 
 #ifdef __cplusplus

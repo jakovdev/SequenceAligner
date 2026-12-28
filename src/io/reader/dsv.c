@@ -58,7 +58,7 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 	table[delim] = table['\n'] = table['\r'] = CH_END;
 	table['"'] = CH_QUOTE;
 
-	uhz cols = 1;
+	u32 cols = 1;
 	const u8 *q = dsv_skip(table, p, end);
 	while (q < end && *q == delim) {
 		cols++;
@@ -73,10 +73,10 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 	}
 	char *buf = (char *)(headers + cols + 1);
 
-	for (uhz col = 0; col < cols; col++) {
+	for (u32 col = 0; col < cols; col++) {
 		q = dsv_skip(table, p, end);
 		const u8 *s = p;
-		uhz flen = q - s;
+		u32 flen = q - s;
 		if (flen >= 2 && *s == '"' && q[-1] == '"') {
 			s++;
 			flen -= 2;
@@ -95,8 +95,8 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 	while (p < end && (*p == '\n' || *p == '\r'))
 		p++;
 
-	uhz seq_col = UHZ_MAX;
-	for (uhz col = 0; col < cols && seq_col == UHZ_MAX; col++) {
+	u32 seq_col = UINT32_MAX;
+	for (u32 col = 0; col < cols && seq_col == UINT32_MAX; col++) {
 		for (const char **key = KEYS; *key; key++) {
 			if (strcasecmp(headers[col], *key) == 0) {
 				seq_col = col;
@@ -105,7 +105,7 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 		}
 	}
 
-	if (seq_col == UHZ_MAX) {
+	if (seq_col == UINT32_MAX) {
 		bench_input_end();
 		headers[cols] = "No header line! Do not skip!";
 		pinfo("Under which header are sequences? Header is skipped!");
@@ -121,8 +121,8 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 
 	u8 *w = r.file;
 	while (p < end) {
-		uhz num = in->num + 1;
-		for (uhz col = 0; col < seq_col; col++) {
+		u32 num = in->num + 1;
+		for (u32 col = 0; col < seq_col; col++) {
 			p = dsv_skip(table, p, end);
 			if (p >= end || *p != delim) {
 				perr("DSV row #%u has no sequence column", num);
@@ -159,7 +159,7 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 			return READER_ERROR;
 		}
 
-		for (uhz i = seq_col + 1; i < cols; i++) {
+		for (u32 i = seq_col + 1; i < cols; i++) {
 			if (p >= end || *p != delim) {
 				perr("DSV row #%u has too few columns", num);
 				return READER_ERROR;
@@ -173,7 +173,7 @@ static enum reader_result read_dsv(struct reader r, struct input *in)
 
 		while (p < end && (*p == '\n' || *p == '\r'))
 			p++;
-		if (!reader_push(in, (uhz)(w - seq)))
+		if (!reader_push(in, (u32)(w - seq)))
 			return READER_ERROR;
 		*w++ = '\0';
 	}

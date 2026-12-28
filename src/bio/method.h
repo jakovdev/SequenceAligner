@@ -4,29 +4,29 @@
 #include "system/simd.h"
 #include "io/input.h"
 
-extern shz LUT[LUT_SIZE];
-extern shz SUB[SUB_DIM][SUB_DIM];
+extern s32 LUT[LUT_SIZE];
+extern s32 SUB[SUB_DIM][SUB_DIM];
 
-extern shz GAP_PEN;
-extern shz GAP_OPN;
-extern shz GAP_EXT;
+extern s32 GAP_PEN;
+extern s32 GAP_OPN;
+extern s32 GAP_EXT;
 
 struct group {
 	usz off;
-	uhz len_max;
-	uhz len_min;
-	uhz idx_min;
-	uhz count;
-	uhz idx[LANES_08];
-	uhz len[LANES_08];
+	u32 len_max;
+	u32 len_min;
+	u32 idx_min;
+	u32 count;
+	u32 idx[LANES_08];
+	u32 len[LANES_08];
 };
 
 struct batch {
 	const struct input *in;
 	const u8 *letters;
-	shz *matrix;
-	uhz lo, n;
-	uhz n_used;
+	s32 *matrix;
+	u32 lo, n;
+	u32 n_used;
 	u8 used[SUB_DIM];
 };
 
