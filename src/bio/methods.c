@@ -2,261 +2,524 @@
 
 #include <args.h>
 #include <print.h>
-#include <string.h>
+#include <stdlib.h>
 
 #include "util/macros.h"
 
 constexpr uhz TABLE_DIM = 32;
+constexpr uhz STRIPE_MAX = 8;
+constexpr usz TABLE_BYTES = (SUB_DIM * TABLE_DIM * sizeof(shz) + 63) / 64 * 64;
 
-enum method { nw, ga, sw };
+struct rules {
+	enum gap_model gap;
+	bool local;
+};
 
 struct cell {
 	vec h, x;
 };
 
-struct celln {
-	vecn h, x;
+struct region {
+	void *table;
+	struct cell *edge;
+	vec *prof;
 };
 
-static inline shz edge_score(enum method M, uhz n)
+struct view {
+	const u8 *letters;
+	usz stride;
+	const uhz *idx, *len;
+	uhz count, len_min, len_max;
+};
+
+struct dp {
+	const vec *prof;
+	struct cell *edge;
+	vec opn, ext, bias;
+	vec first, step;
+	vec lenm1;
+};
+
+struct acc {
+	vec best, res;
+	vecu even, odd;
+};
+
+static void range_sub(shz *lo, shz *hi)
 {
-	if (!n || M == sw)
-		return 0;
-	if (M == nw)
-		return (shz)n * GAP_PEN;
-	return max(GAP_OPN, SCORE_MIN + GAP_EXT) +
-	       (shz)(n - 1) * max(GAP_OPN, GAP_EXT);
+	*lo = *hi = SUB[0][0];
+	for (uhz a = 0; a < SUB_DIM; a++) {
+		for (uhz b = 0; b < SUB_DIM; b++) {
+			*lo = min(*lo, SUB[a][b]);
+			*hi = max(*hi, SUB[a][b]);
+		}
+	}
 }
 
-static inline shz edge_tr(enum method M, uhz n, shz c)
+static shz bias_local(void)
 {
-	if (M != ga)
-		return 0;
-	return edge_score(M, n) - c * (shz)n;
+	shz lo, hi;
+	range_sub(&lo, &hi);
+	return -min(lo, 0);
 }
 
-#define STRIPE(S)                                                          \
-	do {                                                               \
-		K(stripe)(M, S, s1, l1, prof, cols, edge, c0, c, opn, ext, \
-			  &best, &res, lenm1,                              \
-			  M != sw && g->lmin <= c0 + (S) && cols > c0);    \
-		c0 += (S);                                                 \
-	} while (0)
-
-#define KERNELS(K_T, K_VEC, K_CODE, K_CELL, K_LANES, K_MIN)                    \
-	static inline K_VEC K(splat)(K_T x)                                    \
-	{                                                                      \
-		return (K_VEC){} + x;                                          \
-	}                                                                      \
-	static inline K_VEC K(vmax)(K_VEC a, K_VEC b)                          \
-	{                                                                      \
-		K_VEC m = a > b;                                               \
-		return (a & m) | (b & ~m);                                     \
-	}                                                                      \
-	static inline K_VEC K(lookup)(const K_T *row, K_VEC idx)               \
-	{                                                                      \
-		K_VEC v = {};                                                  \
-		for (uhz l = 0; l < K_LANES; l++)                              \
-			v[l] = row[idx[l]];                                    \
-		return v;                                                      \
-	}                                                                      \
-	[[gnu::always_inline]]                                                 \
-	static inline void K(stripe)(                                          \
-		enum method M, uhz S, const u8 *restrict s1, uhz l1,           \
-		const K_VEC *restrict prof, usz stride, K_CELL *restrict edge, \
-		uhz c0, shz c, K_VEC opn, K_VEC ext, K_VEC *restrict best,     \
-		K_VEC *restrict res, K_VEC lenm1, bool capture)                \
-	{                                                                      \
-		K_VEC h[8], e[8];                                              \
-		for (uhz k = 0; k < S; k++) {                                  \
-			h[k] = K(splat)((K_T)edge_tr(M, c0 + k + 1, c));       \
-			e[k] = K(splat)(K_MIN);                                \
-		}                                                              \
-		K_VEC b = *best;                                               \
-		K_VEC diag = K(splat)((K_T)edge_tr(M, c0, c));                 \
-		for (uhz row = 0; row < l1; row++) {                           \
-			const K_VEC *restrict pr =                             \
-				prof + (usz)s1[row] * stride + c0;             \
-			K_VEC d = diag;                                        \
-			K_VEC hl = edge[row].h;                                \
-			K_VEC x = {};                                          \
-			if (M != nw)                                           \
-				x = edge[row].x;                               \
-			diag = hl;                                             \
-			for (uhz k = 0; k < S; k++) {                          \
-				K_VEC up = h[k];                               \
-				K_VEC v = d + pr[k];                           \
-				if (M == nw) {                                 \
-					v = K(vmax)(K(vmax)(v, up), hl);       \
-				} else if (M == ga) {                          \
-					x = K(vmax)(hl + opn, x);              \
-					e[k] = K(vmax)(up + opn, e[k]);        \
-					v = K(vmax)(K(vmax)(v, e[k]), x);      \
-				} else {                                       \
-					x = K(vmax)(hl + opn, x + ext);        \
-					e[k] = K(vmax)(up + opn, e[k] + ext);  \
-					v = K(vmax)(K(vmax)(v, e[k]), x);      \
-					v = K(vmax)(v, K(splat)(0));           \
-					b = K(vmax)(b, v);                     \
-				}                                              \
-				d = up;                                        \
-				h[k] = v;                                      \
-				hl = v;                                        \
-			}                                                      \
-			edge[row].h = hl;                                      \
-			if (M != nw)                                           \
-				edge[row].x = x;                               \
-		}                                                              \
-		*best = b;                                                     \
-		if (capture) {                                                 \
-			K_VEC rel = lenm1 - K(splat)((K_T)c0);                 \
-			for (uhz k = 0; k < S; k++)                            \
-				*res |= h[k] & (rel == K(splat)((K_T)k));      \
-		}                                                              \
-	}                                                                      \
-	[[gnu::hot]]                                                           \
-	static inline void K(                                                  \
-		align)(enum method M, struct input in, struct groups groups,   \
-		       uhz lo, uhz n, K_CELL *restrict edge,                   \
-		       K_VEC *restrict prof, shz *restrict scores)             \
-	{                                                                      \
-		shz c = M == nw ? GAP_PEN : M == ga ? GAP_EXT : 0;             \
-		shz bias = -2 * c;                                             \
-		K_VEC opn = K(splat)((K_T)(M == nw ? 0 :                       \
-					   M == ga ? GAP_OPN - GAP_EXT :       \
-						     GAP_OPN));                \
-		K_VEC ext = K(splat)((K_T)(M == sw ? GAP_EXT : 0));            \
-		alignas(64) K_T table[SUB_DIM][TABLE_DIM] = {};                \
-		for (uhz a = 0; a < SUB_DIM; a++) {                            \
-			for (uhz b = 0; b < SUB_DIM; b++)                      \
-				table[a][b] = (K_T)((M == nw ? SUB[b][a] :     \
-							       SUB[a][b]) +    \
-						    bias);                     \
-			table[a][SUB_DIM] = M == sw ? K_MIN : (K_T)bias;       \
-		}                                                              \
-		u8 used[SUB_DIM];                                              \
-		uhz n_used = 0;                                                \
-		bool seen[SUB_DIM] = {};                                       \
-		for (uhz q = 0; q < n; q++) {                                  \
-			struct meta m = in.meta[lo + q];                       \
-			for (uhz row = 0; row < m.len; row++) {                \
-				u8 a = in.seqs[(usz)m.off + row];              \
-				if (!seen[a]) {                                \
-					seen[a] = true;                        \
-					used[n_used++] = a;                    \
-				}                                              \
-			}                                                      \
-		}                                                              \
-		uhz end = lo + n - 1;                                          \
-		for (usz k = 0; k < groups.num; k++) {                         \
-			const struct group *g = &groups.list[k];               \
-			if (g->min >= end)                                     \
-				continue;                                      \
-			uhz cols = g->cols;                                    \
-			const u8 *restrict letters = groups.letters + g->off;  \
-			for (uhz col = 0; col < cols; col++) {                 \
-				K_CODE bytes;                                  \
-				memcpy(&bytes, letters + (usz)col * K_LANES,   \
-				       sizeof(bytes));                         \
-				K_VEC code =                                   \
-					__builtin_convertvector(bytes, K_VEC); \
-				for (uhz u = 0; u < n_used; u++)               \
-					prof[(usz)used[u] * cols + col] = K(   \
-						lookup)(table[used[u]], code); \
-			}                                                      \
-			K_VEC lenv = {};                                       \
-			for (uhz l = 0; l < g->count; l++)                     \
-				lenv[l] = (K_T)g->len[l];                      \
-			K_VEC lenm1 = lenv - K(splat)(1);                      \
-			K_VEC lenc = lenv * K(splat)((K_T)c);                  \
-			for (uhz q = 0; q < n; q++) {                          \
-				uhz j = lo + q;                                \
-				if (g->min >= j)                               \
-					continue;                              \
-				struct meta m1 = in.meta[j];                   \
-				const u8 *restrict s1 = in.seqs + m1.off;      \
-				uhz l1 = m1.len;                               \
-				for (uhz row = 0; row < l1; row++) {           \
-					edge[row].h = K(splat)(                \
-						(K_T)edge_tr(M, row + 1, c));  \
-					if (M != nw)                           \
-						edge[row].x = K(splat)(K_MIN); \
-				}                                              \
-				K_VEC best = {}, res = {};                     \
-				uhz c0 = 0;                                    \
-				if (M == nw) {                                 \
-					while (cols - c0 >= 8)                 \
-						STRIPE(8);                     \
-					if (cols - c0 >= 4)                    \
-						STRIPE(4);                     \
-				} else {                                       \
-					while (cols - c0 >= 4)                 \
-						STRIPE(4);                     \
-				}                                              \
-				if (cols - c0 >= 2)                            \
-					STRIPE(2);                             \
-				if (cols - c0 >= 1)                            \
-					STRIPE(1);                             \
-				K_VEC out = best;                              \
-				if (M != sw)                                   \
-					out = res + lenc +                     \
-					      K(splat)((K_T)(c * (shz)l1));    \
-				shz *restrict row = scores + (usz)q * in.num;  \
-				for (uhz l = 0; l < g->count; l++)             \
-					row[g->idx[l]] = out[l];               \
-			}                                                      \
-		}                                                              \
-	}                                                                      \
-	[[gnu::hot]]                                                           \
-	static void K(align_nw)(struct input in, struct groups groups, uhz lo, \
-				uhz n, void *restrict edge,                    \
-				void *restrict prof, shz *scores)              \
-	{                                                                      \
-		K(align)(nw, in, groups, lo, n, edge, prof, scores);           \
-	}                                                                      \
-	[[gnu::hot]]                                                           \
-	static void K(align_ga)(struct input in, struct groups groups, uhz lo, \
-				uhz n, void *restrict edge,                    \
-				void *restrict prof, shz *scores)              \
-	{                                                                      \
-		K(align)(ga, in, groups, lo, n, edge, prof, scores);           \
-	}                                                                      \
-	[[gnu::hot]]                                                           \
-	static void K(align_sw)(struct input in, struct groups groups, uhz lo, \
-				uhz n, void *restrict edge,                    \
-				void *restrict prof, shz *scores)              \
-	{                                                                      \
-		K(align)(sw, in, groups, lo, n, edge, prof, scores);           \
-	}
-
-#define K(name) name
-KERNELS(shz, vec, vec_code, struct cell, LANES, SCORE_MIN)
-#undef K
-
-#if HAVE_NARROW
-#define K(name) name##16
-KERNELS(snz, vecn, vecn_code, struct celln, LANES_N, SCORE_MIN_N)
-#undef K
-#endif
-
-ALIGN_REGISTER("Needleman-Wunsch", nw, GAP_LINEAR);
-ALIGN_REGISTER("Gotoh", ga, GAP_AFFINE);
-ALIGN_REGISTER("Smith-Waterman", sw, GAP_AFFINE);
-
-struct arg_callback validate_ga(void)
+INLINE bool rules_diff(struct rules R, enum width W)
 {
-	if (GAP_OPN != GAP_EXT)
-		return ARG_VALID();
-	auto a = __start_methods;
-	for (; a->method != align_nw; a++) {
-		if (a == __stop_methods)
-			return ARG_VALID();
+	return W == W08 && !R.local;
+}
+
+INLINE shz rules_opn(struct rules R)
+{
+	return R.gap == LINEAR ? GAP_PEN : GAP_OPN;
+}
+
+INLINE shz rules_ext(struct rules R)
+{
+	return R.gap == LINEAR ? GAP_PEN : GAP_EXT;
+}
+
+static bool rules_w16(struct rules R, u32 len)
+{
+	shz lo, hi;
+	range_sub(&lo, &hi);
+	u64 m = (u64)max(llabs(lo), llabs(hi));
+	u64 p = R.gap == AFFINE ? (u64)max(llabs(GAP_OPN), llabs(GAP_EXT)) :
+				  (u64)llabs(GAP_PEN);
+	return len <= 8000 && (2 * (u64)len + 2) * (max(m, p) + 2 * p) <= 16000;
+}
+
+static bool rules_w08(struct rules R, u32 len)
+{
+	shz lo, hi;
+	range_sub(&lo, &hi);
+	if (R.local)
+		return hi - min(lo, 0) <= INT8_MAX;
+
+	int64_t opn = -(int64_t)rules_opn(R);
+	int64_t ext = -(int64_t)rules_ext(R);
+	int64_t top = max(hi + 2 * opn, 2 * opn - 2 * ext);
+	if (opn < ext || top > INT8_MAX)
+		return false;
+	if (R.gap == AFFINE && lo + opn + ext < 0)
+		return false;
+	return len <= UINT16_MAX / max(top, 1);
+}
+
+INLINE vec score_min(enum width W)
+{
+	if (W == W08)
+		return vsplat(W, 0);
+	return vsplat(W, W == W32 ? SCORE_MIN : SCORE_MIN16);
+}
+
+INLINE vec gap_add(enum width W, vec a, vec pen)
+{
+	if (W != W08)
+		return vadd(W, a, pen);
+	return vsubs08(a, pen);
+}
+
+INLINE vec match_add(enum width W, vec d, vec s, vec bias)
+{
+	if (W != W08)
+		return vadd(W, d, s);
+	return vsubs08(vadds08(d, s), bias);
+}
+
+INLINE struct region region(void *m, u32 max_len)
+{
+	struct cell *edge = (struct cell *)(m + TABLE_BYTES);
+	return (struct region){
+		.table = m,
+		.edge = edge,
+		.prof = (vec *)(edge + max_len),
+	};
+}
+
+static usz dp_region(u32 max_len)
+{
+	return max_len * (sizeof(struct cell) + SUB_DIM * sizeof(vec)) +
+	       TABLE_BYTES;
+}
+
+static usz dp_region_local(u32 max_len)
+{
+	return 2 * dp_region(max_len);
+}
+
+INLINE void dp_init(struct rules R, enum width W, void *table)
+{
+	shz bias, pad;
+	if (W == W08) {
+		bias = R.local ? bias_local() : -2 * rules_opn(R);
+		pad = 0;
+	} else {
+		bias = R.local ? 0 : -2 * rules_ext(R);
+		pad = R.local ? (W == W32 ? SCORE_MIN : SCORE_MIN16) : bias;
 	}
-	if (!print_Yn("Equal affine gaps found, switch to Needleman-Wunsch?"))
+	bool transpose = !R.local && R.gap == LINEAR;
+
+	for (uhz a = 0; a < SUB_DIM; a++) {
+		for (uhz b = 0; b < TABLE_DIM; b++) {
+			shz v = 0;
+			if (b < SUB_DIM)
+				v = (transpose ? SUB[b][a] : SUB[a][b]) + bias;
+			else if (b == SUB_DIM)
+				v = pad;
+			uhz at = a * TABLE_DIM + b;
+			if (W == W32)
+				((shz *)table)[at] = v;
+			else if (W == W16)
+				((s16 *)table)[at] = (s16)v;
+			else
+				((u8 *)table)[at] = (u8)max(v, 0);
+		}
+	}
+}
+
+INLINE void dp_cell(struct rules R, enum width W, const struct dp *p, vec s,
+		    vec *d, vec *h, vec *e, vec *hl, vec *x, vec *best)
+{
+	vec up = *h, left = *hl;
+	if (rules_diff(R, W)) {
+		vec z;
+		if (R.gap == LINEAR) {
+			z = vmax(W, vmax(W, s, left), up);
+		} else {
+			vec va = vadd(W, up, *e), ub = vadd(W, left, *x);
+			z = vmax(W, vmax(W, s, va), ub);
+			vec zq = vsub(W, z, p->opn);
+			*e = vsub(W, vmax(W, va, zq), zq);
+			*x = vsub(W, vmax(W, ub, zq), zq);
+		}
+		*h = vsub(W, z, left);
+		*hl = vsub(W, z, up);
+		return;
+	}
+
+	vec v = match_add(W, *d, s, p->bias);
+	if (R.local) {
+		v = vmax(W, vmax(W, v, *e), *x);
+		if (W != W08)
+			v = vmax(W, v, vsplat(W, 0));
+		*best = vmax(W, *best, v);
+		vec opn = gap_add(W, v, p->opn);
+		*e = vmax(W, gap_add(W, *e, p->ext), opn);
+		*x = vmax(W, gap_add(W, *x, p->ext), opn);
+	} else if (R.gap == LINEAR) {
+		v = vmax(W, vmax(W, v, up), left);
+	} else {
+		*x = vmax(W, gap_add(W, left, p->opn), *x);
+		*e = vmax(W, gap_add(W, up, p->opn), *e);
+		v = vmax(W, vmax(W, v, *e), *x);
+	}
+	*d = up;
+	*h = v;
+	*hl = v;
+}
+
+INLINE void dp_stripe(struct rules R, enum width W, uhz S, uhz c0,
+		      const struct dp *p, const struct view *v, const u8 *query,
+		      uhz len, struct acc *acc)
+{
+	bool diff = rules_diff(R, W);
+	bool affine = R.gap == AFFINE;
+	bool edge_row = !R.local && affine && !diff;
+	vec h[STRIPE_MAX], e[STRIPE_MAX];
+	vec diag = vsplat(W, 0), top = diag;
+
+	if (edge_row) {
+		shz step = vlane(W, p->step, 0);
+		top = vadd(W, p->first, vsplat(W, ((shz)c0 - 1) * step));
+		if (c0)
+			diag = top;
+	}
+#pragma GCC unroll 8
+	for (uhz k = 0; k < S; k++) {
+		e[k] = diff ? vsplat(W, 0) : score_min(W);
+		if (edge_row) {
+			top = vadd(W, top, p->step);
+			h[k] = top;
+		} else {
+			h[k] = diff && c0 + k ? p->opn : vsplat(W, 0);
+		}
+	}
+
+	struct cell *restrict edge = p->edge;
+	vec best = acc->best;
+	for (uhz row = 0; row < len; row++) {
+		const vec *restrict prof =
+			p->prof + (usz)query[row] * v->len_max + c0;
+		vec d = diag;
+		vec hl = edge[row].h;
+		vec x = {};
+		if (R.local || affine)
+			x = edge[row].x;
+		diag = hl;
+#pragma GCC unroll 8
+		for (uhz k = 0; k < S; k++)
+			dp_cell(R, W, p, prof[k], &d, &h[k], &e[k], &hl, &x,
+				&best);
+		edge[row].h = hl;
+		if (R.local || affine)
+			edge[row].x = x;
+	}
+	acc->best = best;
+
+	if (diff) {
+		vecu even = acc->even, odd = acc->odd;
+#pragma GCC unroll 8
+		for (uhz k = 0; k < S; k++) {
+			vec bottom = h[k];
+			if (affine) {
+				vec code = vload_codes(
+					W08, v->letters + (c0 + k) * v->stride);
+				bottom = vzero_if08(bottom, code, SUB_DIM);
+			}
+			vsum08(&even, &odd, bottom);
+		}
+		acc->even = even;
+		acc->odd = odd;
+	} else if (!R.local && v->len_min <= c0 + S) {
+		vec rel = vsub(W, p->lenm1, vsplat(W, (shz)c0));
+#pragma GCC unroll 8
+		for (uhz k = 0; k < S; k++)
+			acc->res = vor_if_eq(W, acc->res, h[k], rel,
+					     vsplat(W, (shz)k));
+	}
+}
+
+INLINE struct acc dp_pair(struct rules R, enum width W, const struct dp *p,
+			  const struct view *v, const u8 *query, uhz len)
+{
+	if (LEN_BAD(len) || LEN_BAD(v->len_max))
+		unreachable_release();
+
+	bool diff = rules_diff(R, W);
+	bool edge_col = !R.local && R.gap == AFFINE && !diff;
+	vec left = edge_col ? p->first : vsplat(W, 0);
+	for (uhz row = 0; row < len; row++) {
+		p->edge[row].h = diff && row ? p->opn : left;
+		if (edge_col)
+			left = vadd(W, left, p->step);
+		if (R.local || R.gap == AFFINE)
+			p->edge[row].x = diff ? vsplat(W, 0) : score_min(W);
+	}
+
+	const uhz S = R.local	      ? 6 :
+		      diff	      ? (R.gap == LINEAR ? 6 : 4) :
+		      R.gap == LINEAR ? 8 :
+					4;
+	struct acc acc = {};
+	uhz c0 = 0;
+	for (; v->len_max - c0 > S; c0 += S)
+		dp_stripe(R, W, S, c0, p, v, query, len, &acc);
+	switch (v->len_max - c0) {
+#define TAIL(n)                                                         \
+	case n:                                                         \
+		if (n <= S)                                             \
+			dp_stripe(R, W, n, c0, p, v, query, len, &acc); \
+		break;
+		TAIL(1)
+		TAIL(2)
+		TAIL(3)
+		TAIL(4)
+		TAIL(5)
+		TAIL(6)
+		TAIL(7)
+		TAIL(8)
+#undef TAIL
+	default:
+		unreachable_release();
+	}
+	return acc;
+}
+
+INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
+			  const struct view *v, const struct region *r)
+{
+	if (v->count - 1 >= vlanes(W) || b->n_used - 1 >= SUB_DIM)
+		unreachable_release();
+	if (GAP_PEN > 0 || GAP_OPN > 0 || GAP_EXT > 0)
+		unreachable_release();
+
+	usz row_bytes = TABLE_DIM * (VBYTES / vlanes(W));
+	for (usz col = 0; col < v->len_max; col++) {
+		vec code = vload_codes(W, v->letters + col * v->stride);
+		for (uhz u = 0; u < b->n_used; u++) {
+			usz a = b->used[u];
+			r->prof[a * v->len_max + col] =
+				vlookup(W, r->table + a * row_bytes, code);
+		}
+	}
+
+	struct dp p = { .prof = r->prof, .edge = r->edge };
+	shz opn = rules_opn(R);
+	if (rules_diff(R, W)) {
+		p.opn = vsplat(W, rules_ext(R) - opn);
+	} else if (R.local && W == W08) {
+		p.bias = vsplat(W, bias_local());
+		p.opn = vsplat(W, min(-opn, UINT8_MAX));
+		p.ext = vsplat(W, min(-GAP_EXT, UINT8_MAX));
+	} else if (R.local) {
+		p.opn = vsplat(W, opn);
+		p.ext = vsplat(W, GAP_EXT);
+	} else {
+		if (R.gap == AFFINE) {
+			shz o = GAP_OPN, x = GAP_EXT;
+			p.opn = vsplat(W, o - x);
+			p.first = vsplat(W, max(o, SCORE_MIN + x) - x);
+			p.step = vsplat(W, max(o, x) - x);
+		}
+		vec lens = {};
+		for (uhz l = 0; l < v->count; l++)
+			vlane_set(W, &lens, l, (shz)v->len[l]);
+		p.lenm1 = vsub(W, lens, vsplat(W, 1));
+	}
+	return p;
+}
+
+INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
+		      const struct view *v, const struct dp *p, uhz j,
+		      shz *restrict score)
+{
+	struct meta m = b->in->meta[j];
+	struct acc acc = dp_pair(R, W, p, v, b->in->seqs + m.off, m.len);
+	shz opn = rules_opn(R), ext = rules_ext(R);
+	if (rules_diff(R, W)) {
+		u16 half[2][VBYTES / 2];
+		memcpy(half[0], &acc.even, sizeof(acc.even));
+		memcpy(half[1], &acc.odd, sizeof(acc.odd));
+		for (uhz l = 0; l < v->count; l++) {
+			shz len = (shz)v->len[l];
+			score[l] = (shz)half[l & 1][l >> 1] -
+				   (len + 1) * (ext - opn) +
+				   ext * ((shz)m.len + len);
+		}
+		return;
+	}
+
+	for (uhz l = 0; l < v->count; l++)
+		score[l] = R.local ?
+				   vlane(W, acc.best, l) :
+				   vlane(W, acc.res, l) +
+					   ext * ((shz)m.len + (shz)v->len[l]);
+}
+
+INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
+		     const struct view *v, uhz j, void *m, shz *score)
+{
+	struct region r = region(m, b->in->max);
+	dp_init(R, W, r.table);
+	for (uhz l0 = 0; l0 < v->count; l0 += vlanes(W)) {
+		struct view s = *v;
+		s.letters += l0;
+		s.idx += l0;
+		s.len += l0;
+		s.count = min(v->count - l0, vlanes(W));
+		struct dp p = dp_setup(R, W, b, &s, &r);
+		dp_scores(R, W, b, &s, &p, j, score + l0);
+	}
+}
+
+[[gnu::noinline, gnu::cold]]
+static void dp_overflow(struct rules R, const struct batch *b,
+			const struct view *v, uhz j, void *m, shz *score)
+{
+	if (rules_w16(R, b->in->max))
+		dp_rerun(R, W16, b, v, j, m, score);
+	else
+		dp_rerun(R, W32, b, v, j, m, score);
+}
+
+INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
+		   const struct group *g, void *m)
+{
+	struct region r = region(m, b->in->max);
+	const struct view v = {
+		.letters = b->letters + g->off,
+		.stride = vlanes(W),
+		.idx = g->idx,
+		.len = g->len,
+		.count = g->count,
+		.len_min = g->len_min,
+		.len_max = g->len_max,
+	};
+	const struct dp p = dp_setup(R, W, b, &v, &r);
+	shz limit = R.local && W == W08 ? UINT8_MAX - vlane(W, p.bias, 0) : 0;
+
+	for (uhz q = 0; q < b->n; q++) {
+		uhz j = b->lo + q;
+		if (g->idx_min >= j)
+			continue;
+		shz score[LANES_08];
+		dp_scores(R, W, b, &v, &p, j, score);
+
+		if (R.local && W == W08) {
+			bool over = false;
+			for (uhz l = 0; l < v.count; l++)
+				over |= score[l] >= limit;
+			if (over)
+				dp_overflow(R, b, &v, j,
+					    m + dp_region(b->in->max), score);
+		}
+
+		if (!b->matrix)
+			continue;
+		shz *restrict row = b->matrix + (usz)j * (j - 1) / 2;
+		for (uhz l = 0; l < v.count; l++)
+			if (v.idx[l] < j)
+				row[v.idx[l]] = score[l];
+	}
+}
+
+#define DP_KERNEL(ID, W, GAP, LOCAL)                                          \
+	static void ID##W##_init(void *m)                                     \
+	{                                                                     \
+		dp_init((struct rules){ GAP, LOCAL }, W, m);                  \
+	}                                                                     \
+	[[gnu::hot]]                                                          \
+	static void ID##W##_run(const struct batch *b, const struct group *g, \
+				void *m)                                      \
+	{                                                                     \
+		dp_run((struct rules){ GAP, LOCAL }, W, b, g, m);             \
+	}
+
+#define KERNEL(ID, W) \
+	*lanes = vlanes(W), ((struct kernel){ ID##W##_init, ID##W##_run })
+
+#define DP_ALIGNER(ID, NAME, GAP, LOCAL, VALIDATE)                           \
+	DP_KERNEL(ID, W32, GAP, LOCAL)                                       \
+	DP_KERNEL(ID, W16, GAP, LOCAL)                                       \
+	DP_KERNEL(ID, W08, GAP, LOCAL)                                       \
+	static struct kernel ID##_kernel(u32 max_len, usz *lanes)            \
+	{                                                                    \
+		struct rules R = { GAP, LOCAL };                             \
+		if (rules_w08(R, max_len))                                   \
+			return KERNEL(ID, W08);                              \
+		if (rules_w16(R, max_len))                                   \
+			return KERNEL(ID, W16);                              \
+		return KERNEL(ID, W32);                                      \
+	}                                                                    \
+	ALIGNER_REGISTER(ID, .name = NAME, .arg = #ID,                       \
+			 .gpu_kernel = "kernel_" #ID, .gap = GAP,            \
+			 .kernel = ID##_kernel,                              \
+			 .memory_size = LOCAL ? dp_region_local : dp_region, \
+			 .validate = VALIDATE)
+
+static struct arg_callback validate_ga(void)
+{
+	const struct aligner *nw = aligner_find("nw");
+	if (GAP_OPN != GAP_EXT || !nw ||
+	    !print_Yn("Equal affine gaps found, switch to Needleman-Wunsch?"))
 		return ARG_VALID();
 	GAP_PEN = GAP_OPN;
 	GAP_OPN = 0;
 	GAP_EXT = 0;
-	ALIGN = a;
+	ALIGNER = nw;
 	return ARG_VALID();
 }
+
+DP_ALIGNER(nw, "Needleman-Wunsch", LINEAR, false, nullptr)
+DP_ALIGNER(ga, "Gotoh", AFFINE, false, validate_ga)
+DP_ALIGNER(sw, "Smith-Waterman", AFFINE, true, nullptr)

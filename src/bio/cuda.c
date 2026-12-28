@@ -150,8 +150,11 @@ static void cuda_free(void)
 
 static struct arg_callback cuda_init(void)
 {
-	if (!ALIGN)
+	if (!ALIGNER)
 		return ARG_VALID();
+
+	if (!ALIGNER->gpu_kernel)
+		goto cuda_not_found;
 
 	cu.dll = dll_open(CuDLL);
 	if (!cu.dll)
@@ -191,7 +194,7 @@ static struct arg_callback cuda_init(void)
 	CALL(cuModuleGetFunction(&cu.profile, cu.module, "kernel_profile"));
 	for (usz v = 0; v < variant_n; v++) {
 		char name[64];
-		snprintf(name, sizeof(name), "%s_%s", ALIGN->kernel,
+		snprintf(name, sizeof(name), "%s_%s", ALIGNER->gpu_kernel,
 			 kernel_variants[v].suffix);
 		CALL(cuModuleGetFunction(&cu.kernel[v], cu.module, name));
 		CALL(cuOccupancyMaxPotentialBlockSize(

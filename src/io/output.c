@@ -46,18 +46,6 @@ bool output_load(struct output *out, struct input in)
 	return true;
 }
 
-void output_fill(struct output out, const shz *scores, usz lo, usz hi, usz n)
-{
-	if (disable_output)
-		return;
-	if (!out.matrix || hi > out.dim)
-		unreachable_release();
-
-	for (usz j = lo; j < hi; j++)
-		memcpy(out.matrix + alignments(j), scores + (j - lo) * n,
-		       byteof(out.matrix, j));
-}
-
 bool output_flush(struct output out, struct input in)
 {
 	if (disable_output)

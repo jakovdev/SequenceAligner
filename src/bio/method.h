@@ -1,7 +1,7 @@
 #ifndef BIO_METHOD_H
 #define BIO_METHOD_H
 
-#include "system/types.h"
+#include "system/simd.h"
 #include "io/input.h"
 
 extern shz LUT[LUT_SIZE];
@@ -13,51 +13,53 @@ extern shz GAP_EXT;
 
 struct group {
 	usz off;
-	uhz cols;
-	uhz lmin;
-	uhz min;
+	uhz len_max;
+	uhz len_min;
+	uhz idx_min;
 	uhz count;
-	uhz idx[LANES_N];
-	uhz len[LANES_N];
+	uhz idx[LANES_08];
+	uhz len[LANES_08];
 };
 
-struct groups {
-	struct group *list;
-	u8 *letters;
-	usz num;
-	uhz lanes;
+struct batch {
+	const struct input *in;
+	const u8 *letters;
+	shz *matrix;
+	uhz lo, n;
+	uhz n_used;
+	u8 used[SUB_DIM];
 };
 
-typedef void (*align_fn)(struct input, struct groups, uhz lo, uhz n,
-			 void *restrict edge, void *restrict prof, shz *scores);
+struct kernel {
+	void (*init)(void *memory);
+	void (*run)(const struct batch *, const struct group *, void *memory);
+};
 
-extern const struct methods {
-	const align_fn method;
-	const align_fn method16;
-	struct arg_callback (*const validate)(void);
-	const char *kernel;
+enum gap_model { LINEAR, AFFINE };
+
+struct arg_callback;
+
+struct aligner {
 	const char *name;
 	const char *arg;
-	const enum { GAP_LINEAR, GAP_AFFINE } gap;
-} __start_methods[], __stop_methods[], *ALIGN;
+	const char *gpu_kernel;
+	enum gap_model gap;
+	struct kernel (*kernel)(u32 max_len, usz *lanes);
+	usz (*memory_size)(u32 max_len);
+	struct arg_callback (*validate)(void);
+	struct aligner *next;
+};
 
-#if HAVE_NARROW
-#define ALIGN_NARROW(ARG) .method16 = align_##ARG##16
-#else
-#define ALIGN_NARROW(ARG)
-#endif
+extern const struct aligner *ALIGNER;
 
-#define ALIGN_REGISTER(NAME, ARG, GAP)                                  \
-	[[gnu::weak]] struct arg_callback validate_##ARG(void);         \
-	static const struct methods __method_##ARG                      \
-		__attribute__((SECTION(struct methods, "methods"))) = { \
-			.method = align_##ARG,                          \
-			ALIGN_NARROW(ARG),                              \
-			.validate = validate_##ARG,                     \
-			.kernel = "kernel_" #ARG,                       \
-			.arg = #ARG,                                    \
-			.name = NAME,                                   \
-			.gap = GAP,                                     \
-		}
+void aligner_register(struct aligner *aligner);
+const struct aligner *aligner_find(const char *str);
+
+#define ALIGNER_REGISTER(ID, ...)                             \
+	static struct aligner aligner_##ID = { __VA_ARGS__ }; \
+	[[gnu::constructor]] static void register_##ID(void)  \
+	{                                                     \
+		aligner_register(&aligner_##ID);              \
+	}
 
 #endif /* BIO_METHOD_H */

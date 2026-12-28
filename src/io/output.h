@@ -11,8 +11,6 @@ struct output {
 
 [[gnu::nonnull]]
 bool output_load(struct output *, struct input);
-[[gnu::nonnull]]
-void output_fill(struct output, const shz *scores, usz lo, usz hi, usz n);
 
 bool output_flush(struct output, struct input);
 [[gnu::nonnull]]
