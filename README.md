@@ -60,7 +60,7 @@ SequenceAligner is a command-line tool for performing all-vs-all (all-against-al
 <summary><strong>Linux</strong></summary>
 
 ### Dependencies
-- GCC 16, CMake, Ninja
+- Clang or GCC, CMake, Ninja
 - HDF5 library (development files)
 - CUDA toolkit (for kernel rebuilding during development, otherwise optional)
 
