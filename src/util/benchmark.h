@@ -16,6 +16,7 @@ void bench_filter_print(void);
 void bench_align_print(void);
 void bench_output_print(void);
 
-void bench_total_print(double alignments);
+struct input;
+void bench_total_print(const struct input *);
 
 #endif /* UTIL_BENCHMARK_H */

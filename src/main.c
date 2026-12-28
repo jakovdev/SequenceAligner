@@ -5,7 +5,6 @@
 #include "io/input.h"
 #include "io/output.h"
 #include "util/benchmark.h"
-#include "util/macros.h"
 
 int main(int argc, char *argv[])
 {
@@ -35,6 +34,6 @@ int main(int argc, char *argv[])
 	if (!output_flush(out, in))
 		return 1;
 
-	bench_total_print(alignments((usz)in.num));
+	bench_total_print(&in);
 	return 0;
 }
