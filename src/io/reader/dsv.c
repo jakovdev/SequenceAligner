@@ -112,8 +112,11 @@ static enum reader_result read_dsv(struct read r, struct input *in)
 		seq_col = pchoice(headers, cols + 1, "Enter range");
 		if (seq_col == cols) {
 			p = header_line;
-			pinfol("Which DSV column displays a sequence?");
-			seq_col = pchoice(headers, cols, "Enter range");
+			seq_col = 0;
+			if (cols > 1) {
+				pinfol("Which DSV column displays a sequence?");
+				seq_col = pchoice(headers, cols, "Enter range");
+			}
 		}
 		bench_input_start();
 	}
