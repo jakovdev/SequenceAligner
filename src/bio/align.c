@@ -86,7 +86,7 @@ next_block:
 		if (g->idx_min < hi - 1)
 			t->kernel.run(&batch, g, memory);
 	}
-	progress_add(alignments(hi) - alignments(lo));
+	progress_add(pair_count(hi) - pair_count(lo));
 	goto next_block;
 done:
 	free_al(memory);
@@ -172,7 +172,7 @@ bool align_cpu(struct input in, struct output out)
 	atomic_init(&t.cnt, 0);
 
 	bench_align_end();
-	usz alignments = alignments(num);
+	usz alignments = pair_count(num);
 	pinfo("Performing %zu pairwise alignments", alignments);
 	progress_start(alignments, THREAD_NUM, "Aligning sequences");
 	bench_align_start();

@@ -260,8 +260,8 @@ static CUresult cuda_kernel_launch(const struct cuda_launch *l)
 		.prof = (int *)l->prof,
 		.first = (u32)l->first,
 		.cols = (u32)(l->end - l->first),
-		.start = alignments(l->first),
-		.count = alignments(l->end) - alignments(l->first),
+		.start = pair_count(l->first),
+		.count = pair_count(l->end) - pair_count(l->first),
 	};
 	void *params[] = { &args };
 
@@ -293,7 +293,7 @@ struct cuda_limits {
 
 static usz cuda_batch_end(struct input in, usz first, struct cuda_limits lim)
 {
-	usz first_pair = alignments(first);
+	usz first_pair = pair_count(first);
 	usz first_row = profile_row(in.meta[first], first);
 	usz cells = 0;
 	usz end = first;
@@ -303,10 +303,10 @@ add_column:
 	if (end == in.num)
 		return end;
 
-	usz pairs = alignments(end) - first_pair;
+	usz pairs = pair_count(end) - first_pair;
 	bool cells_add = cells < lim.max_cells;
 	bool pairs_add = pairs < lim.min_pairs;
-	usz pairs_next = alignments(end + 1) - first_pair;
+	usz pairs_next = pair_count(end + 1) - first_pair;
 	usz tiles_next = profile_row(in.meta[end], end) +
 			 profile_tiles(in.meta[end].len) - first_row;
 	bool scores = pairs_next <= lim.max_pairs;
@@ -338,7 +338,7 @@ bool align_cuda(struct input in, struct output out)
 	bench_align_start();
 	bool success = false;
 	usz num = in.num;
-	usz pairs = alignments(num);
+	usz pairs = pair_count(num);
 	s32 *mat = out.matrix;
 	u32 nb = 0;
 	CUdeviceptr codes = {}, meta = {}, order = {}, edges = {}, prof = {};
@@ -457,10 +457,10 @@ bool align_cuda(struct input in, struct output out)
 	u32 active = 0;
 	usz done_at = 0, done = 0;
 	for (usz first = 1; first < num; first = run.end) {
-		usz off = alignments(first);
+		usz off = pair_count(first);
 		run.first = first;
 		run.end = cuda_batch_end(in, first, limits);
-		usz prog = alignments(run.end) - off;
+		usz prog = pair_count(run.end) - off;
 		run.scores = scores[active] + (full ? off * sizeof(*mat) : 0);
 
 		if (stream)

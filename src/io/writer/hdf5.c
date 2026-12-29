@@ -58,7 +58,7 @@ begin:
 		s32 *row = buf + (i - off) * dim;
 		if (j0 < i) {
 			usz hi = min(j1, i);
-			memcpy(row + j0, tri + alignments(i) + j0,
+			memcpy(row + j0, tri + pair_count(i) + j0,
 			       byteof(row, hi - j0));
 		}
 		if (i >= j0 && i < j1)
@@ -69,7 +69,7 @@ begin:
 	for (usz ib = off; ib < ilim; ib += TILE_I) {
 		usz ie = min(ib + TILE_I, end);
 		for (usz j = max(j0, ib + 1); j < j1; j++) {
-			const s32 *src = tri + alignments(j);
+			const s32 *src = tri + pair_count(j);
 			usz imax = min(ie, j);
 			s32 *dst = buf + (ib - off) * dim + j;
 			for (usz i = ib; i < imax; i++, dst += dim)

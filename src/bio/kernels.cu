@@ -352,11 +352,11 @@ d_static void d_align(const kernel_args &a)
 		usz o = a.start + n;
 		u32 j = static_cast<u32>(
 			(1.f + sqrtf(1.f + 8.f * static_cast<float>(o))) * .5f);
-		while (alignments(static_cast<u64>(j)) > o)
+		while (pair_count(j) > o)
 			--j;
-		while (alignments(static_cast<u64>(j) + 1) <= o)
+		while (pair_count(j + 1) <= o)
 			++j;
-		usz l = alignments(static_cast<u64>(j));
+		u64 l = pair_count(j);
 		u32 k = static_cast<u32>(o - l);
 		u32 i = k < (j & ~(WINDOW_MAX - 1)) ? C.order[k] : k;
 

@@ -113,7 +113,7 @@ void bench_total_print(const struct input *input)
 
 	u32 sum = in.meta[in.num - 1].off + in.meta[in.num - 1].len + 1;
 	float average_length = (float)sum / (float)in.num - 1.0f;
-	double alignments = (double)alignments((u64)in.num);
+	double alignments = (double)pair_count(in.num);
 	double dp_cells = ((double)sum * (double)sum - sum_sq) / 2.0;
 	double aps = alignments / g_times.align;
 

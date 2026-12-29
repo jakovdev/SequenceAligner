@@ -8,7 +8,7 @@
 #endif /* NDEBUG */
 
 #define byteof(ptr, nmemb) (sizeof(*(ptr)) * (nmemb))
-#define alignments(n) (((n) * ((n) - 1)) >> 1)
+#define pair_count(n) (((u64)(n) * ((u64)(n) - 1)) >> 1)
 
 #ifndef __cplusplus
 #define min(a, b) (((a) < (b)) ? (a) : (b))

@@ -495,7 +495,7 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 
 		if (!b->matrix)
 			continue;
-		s32 *restrict row = b->matrix + alignments((u64)j);
+		s32 *restrict row = b->matrix + pair_count(j);
 		for (u32 l = 0; l < v.count; l++)
 			if (v.idx[l] < j)
 				row[v.idx[l]] = score[l];
