@@ -119,17 +119,17 @@ void bench_total_print(const struct input *input)
 
 	char buf[BUF_SIZE];
 	psection("Performance Summary");
-	pinfo("Workload:");
+	pinfo("Workload");
 	pinfom("Sequence count: %u", in.num);
 	pinfom("Average sequence length: %.2f", average_length);
-	pinfom("Sequence length range [%u, %u]", in_min, in.max);
+	pinfom("Sequence length range: [%u, %u]", in_min, in.max);
 	bench_format_magnitude(buf, alignments);
 	pinfom("Pairwise alignments: %s (%.0f)", buf, alignments);
 	bench_format_magnitude(buf, dp_cells);
 	pinfom("Logical DP cells: %s (%.0f)", buf, dp_cells);
 	pinfol("Average LDP cells per alignment: %.2f", dp_cells / alignments);
 	print("");
-	pinfo("Timing breakdown:");
+	pinfo("Timing breakdown");
 	bench_print_section("Input", g_times.input);
 	if (g_times.filter > 0.0)
 		bench_print_section("Filtering", g_times.filter);
@@ -139,7 +139,7 @@ void bench_total_print(const struct input *input)
 	bench_format_time(buf, g_times.total);
 	pinfol("Total: %s", buf);
 	print("");
-	pinfo("Throughput:");
+	pinfo("Throughput");
 	bench_format_magnitude(buf, aps);
 	pinfom("Alignments per second: %s (%.2f)", buf, aps);
 	pinfol("Logical GCUPS: %.3f", dp_cells / g_times.align / 1e9);
