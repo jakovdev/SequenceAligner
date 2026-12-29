@@ -20,8 +20,18 @@ bool filter(struct input *);
 
 bool sequence_length_limit(u32 len)
 {
-	s32 gap = -GAP_PEN;
-	return gap ? len <= SEQ_LEN_MAX / gap : len <= SEQ_LEN_MAX;
+	static u64 per = UINT64_MAX;
+	if (per == UINT64_MAX) {
+		s32 hi = 0;
+		for (u32 a = 0; a < SUB_DIM; a++)
+			for (u32 b = 0; b < SUB_DIM; b++)
+				hi = max(hi, SUB[a][b]);
+
+		u64 opn = (u64)(-(s64)GAP_OPN);
+		u64 ext = (u64)(-(s64)GAP_EXT);
+		per = (u64)hi + 2 * max(opn, ext);
+	}
+	return len <= SEQ_LEN_MAX / max(per, 1);
 }
 
 void input_free(struct input *in)

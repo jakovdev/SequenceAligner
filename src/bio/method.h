@@ -7,7 +7,6 @@
 extern s32 LUT[LUT_SIZE];
 extern s32 SUB[SUB_DIM][SUB_DIM];
 
-extern s32 GAP_PEN;
 extern s32 GAP_OPN;
 extern s32 GAP_EXT;
 

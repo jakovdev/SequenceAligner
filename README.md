@@ -159,8 +159,7 @@ Double click `seqalign.exe`, it should automatically open a terminal window with
 | `-o, --output FILE` | Output file path: HDF5 format |
 | `-m, --matrix MATRIX` | Scoring matrix (use --list-matrices to see all available matrices) |
 | `-a, --align METHOD` | Alignment method: nw, ga, sw |
-| `-p, --gap-penalty N` | Linear gap penalty |
-| `-s, --gap-open N` | Affine gap open penalty |
+| `-s, --gap-open N` | Gap open penalty<br>Linear: per residue penalty<br>Formula: {open + (L-1) * extend} |
 | `-e, --gap-extend N` | Affine gap extend penalty |
 
 **Optional arguments:**
@@ -192,16 +191,16 @@ Below are example commands to run the program. Adjust as needed.
 
 ```bash
 # Run with all required parameters
-./seqalign -i datasets/avppred.csv -m blosum50 -a nw -p 4 -o results/avppred.h5
+./seqalign -i datasets/avppred.csv -m blosum50 -a nw -s 4 -o results/avppred.h5
 
 # Using Smith-Waterman algorithm with 8 threads and CUDA disabled
-./seqalign -i datasets/avppred.csv -m blosum62 -a sw -s 10 -e 1 -o results/avppred.h5 -T 8 -C
+./seqalign -i datasets/avppred.csv -m blosum62 -a sw -s 12 -e 1 -o results/avppred.h5 -T 8 -C
 
 # Gotoh algorithm with affine gaps
-./seqalign -i datasets/avppred.csv -m pam250 -a ga -s 12 -e 2 -o results/avppred.h5
+./seqalign -i datasets/avppred.csv -m pam250 -a ga -s 12 -e 1 -o results/avppred.h5
 
 # Enable benchmarking mode with verbose output and without creating the HDF5 result
-./seqalign -i datasets/avppred.csv -m blosum62 -a nw -p 4 -BVW
+./seqalign -i datasets/avppred.csv -m blosum62 -a nw -s 4 -BVW
 
 # List all available substitution matrices
 ./seqalign --list-matrices
@@ -213,8 +212,8 @@ Below are example commands to run the program. Adjust as needed.
 ## Algorithm Implementations
 
 - **Needleman-Wunsch**: Global alignment with linear gap penalties
-- **Smith-Waterman**: Local alignment with affine gap penalties 
 - **Gotoh Algorithm**: Global alignment with affine gap penalties
+- **Smith-Waterman**: Local alignment with affine gap penalties 
 
 ### Parasail python equivalents
 - parasail.nw() is the Gotoh algorithm with affine gaps in SequenceAligner
@@ -223,7 +222,7 @@ Below are example commands to run the program. Adjust as needed.
 
 | Algorithm | Parasail | SequenceAligner |
 |---|---|---|
-| Needleman-Wunsch | `parasail.nw(..., open=gap, extend=gap, ...)` | `-a nw -p gap` |
+| Needleman-Wunsch | `parasail.nw(..., open=gap, extend=gap, ...)` | `-a nw -s gap` |
 | Smith-Waterman | `parasail.sw(..., open=gap_open, extend=gap_extend, ...)` | `-a sw -s gap_open -e gap_extend` |
 | Gotoh (affine gaps) | `parasail.nw(..., open=gap_open, extend=gap_extend, ...)` | `-a ga -s gap_open -e gap_extend` |
 

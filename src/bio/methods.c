@@ -11,7 +11,7 @@ constexpr u32 STRIPE_MAX = 8;
 constexpr usz TABLE_BYTES = (SUB_DIM * TABLE_DIM * sizeof(s32) + 63) / 64 * 64;
 constexpr s16 W16_SCORE_MIN = INT16_MIN / 2;
 constexpr u32 W16_LEN_MAX = 8000;
-constexpr u64 W16_PEN_MAX = 16000;
+constexpr u64 W16_OPN_MAX = 16000;
 constexpr s32 W08_SCORE_MAX = INT8_MAX;
 constexpr s32 W08_LANE_MAX = UINT8_MAX;
 constexpr s32 W08_SUM_MAX = UINT16_MAX;
@@ -76,30 +76,20 @@ INLINE bool rules_diff(struct rules R, enum width W)
 	return W == W08 && !R.local;
 }
 
-INLINE s32 rules_opn(struct rules R)
-{
-	return R.gap == LINEAR ? GAP_PEN : GAP_OPN;
-}
-
-INLINE s32 rules_ext(struct rules R)
-{
-	return R.gap == LINEAR ? GAP_PEN : GAP_EXT;
-}
-
 static bool rules_w16(struct rules R, u32 len)
 {
 	s32 lo, hi;
 	range_sub(&lo, &hi);
 	u64 up = (u64)max(hi, 0);
 	u64 down = (u64)(-(s64)min(lo, 0));
-	u64 ext = (u64)llabs(rules_ext(R));
-	u64 pen = max((u64)llabs(rules_opn(R)), ext);
-	if (3 * pen + down > W16_PEN_MAX)
+	u64 ext = (u64)llabs(GAP_EXT);
+	u64 opn = max((u64)llabs(GAP_OPN), ext);
+	if (3 * opn + down > W16_OPN_MAX)
 		return false;
 	if (R.local)
 		return (u64)len * up <= INT16_MAX;
 	return len <= W16_LEN_MAX &&
-	       ((u64)len + 1) * (up + 2 * ext) + pen <= INT16_MAX;
+	       ((u64)len + 1) * (up + 2 * ext) + opn <= INT16_MAX;
 }
 
 static bool rules_w08(struct rules R, u32 len)
@@ -109,8 +99,8 @@ static bool rules_w08(struct rules R, u32 len)
 	if (R.local)
 		return hi - min(lo, 0) <= W08_SCORE_MAX;
 
-	s64 opn = -(s64)rules_opn(R);
-	s64 ext = -(s64)rules_ext(R);
+	s64 opn = -(s64)GAP_OPN;
+	s64 ext = -(s64)GAP_EXT;
 	s64 top = max(hi + 2 * opn, 2 * opn - 2 * ext);
 	if (opn < ext || top > W08_SCORE_MAX)
 		return false;
@@ -126,11 +116,11 @@ INLINE vec score_min(enum width W)
 	return vsplat(W, W == W32 ? SCORE_MIN : W16_SCORE_MIN);
 }
 
-INLINE vec gap_add(enum width W, vec a, vec pen)
+INLINE vec gap_add(enum width W, vec a, vec gap)
 {
 	if (W != W08)
-		return vadd(W, a, pen);
-	return vsubs08(a, pen);
+		return vadd(W, a, gap);
+	return vsubs08(a, gap);
 }
 
 INLINE vec match_add(enum width W, vec d, vec s, vec bias)
@@ -165,10 +155,10 @@ INLINE void dp_init(struct rules R, enum width W, void *table)
 {
 	s32 bias, pad;
 	if (W == W08) {
-		bias = R.local ? bias_local() : -2 * rules_opn(R);
+		bias = R.local ? bias_local() : -2 * GAP_OPN;
 		pad = 0;
 	} else {
-		bias = R.local ? 0 : -2 * rules_ext(R);
+		bias = R.local ? 0 : -2 * GAP_EXT;
 		pad = R.local ? (W == W32 ? SCORE_MIN : W16_SCORE_MIN) : bias;
 	}
 
@@ -353,7 +343,7 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 {
 	if (v->count - 1 >= vlanes(W) || b->n_used - 1 >= SUB_DIM)
 		unreachable_release();
-	if (GAP_PEN > 0 || GAP_OPN > 0 || GAP_EXT > 0)
+	if (GAP_OPN > 0 || GAP_EXT > 0)
 		unreachable_release();
 
 	usz row_bytes = TABLE_DIM * (VBYTES / vlanes(W));
@@ -367,15 +357,14 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 	}
 
 	struct dp p = { .prof = r->prof, .edge = r->edge };
-	s32 opn = rules_opn(R);
 	if (rules_diff(R, W)) {
-		p.opn = vsplat(W, rules_ext(R) - opn);
+		p.opn = vsplat(W, GAP_EXT - GAP_OPN);
 	} else if (R.local && W == W08) {
 		p.bias = vsplat(W, bias_local());
-		p.opn = vsplat(W, min(-opn, W08_LANE_MAX));
+		p.opn = vsplat(W, min(-GAP_OPN, W08_LANE_MAX));
 		p.ext = vsplat(W, min(-GAP_EXT, W08_LANE_MAX));
 	} else if (R.local) {
-		p.opn = vsplat(W, opn);
+		p.opn = vsplat(W, GAP_OPN);
 		p.ext = vsplat(W, GAP_EXT);
 	} else {
 		if (R.gap == AFFINE) {
@@ -398,7 +387,6 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 {
 	struct meta m = b->in->meta[j];
 	struct acc acc = dp_pair(R, W, p, v, b->in->seqs + m.off, m.len);
-	s32 opn = rules_opn(R), ext = rules_ext(R);
 	if (rules_diff(R, W)) {
 		u16 half[2][VBYTES / 2], lane[VBYTES];
 		memcpy(half[0], &acc.even, sizeof(acc.even));
@@ -407,9 +395,9 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 			lane[2 * l] = half[0][l];
 			lane[2 * l + 1] = half[1][l];
 		}
-		s32 base = ext * (s32)m.len - (ext - opn);
+		s32 base = GAP_EXT * (s32)m.len - (GAP_EXT - GAP_OPN);
 		for (u32 l = 0; l < VBYTES; l++)
-			score[l] = lane[l] + base + opn * (s32)v->len[l];
+			score[l] = lane[l] + base + GAP_OPN * (s32)v->len[l];
 		return;
 	}
 
@@ -422,10 +410,10 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 	}
 
 	for (u32 l = 0; l < v->count; l++)
-		score[l] = R.local ?
-				   vlane(W, acc.best, l) :
-				   vlane(W, acc.res, l) +
-					   ext * ((s32)m.len + (s32)v->len[l]);
+		score[l] = R.local ? vlane(W, acc.best, l) :
+				     vlane(W, acc.res, l) +
+					     GAP_EXT * ((s32)m.len +
+							(s32)v->len[l]);
 }
 
 INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
@@ -542,9 +530,6 @@ static struct arg_callback validate_ga(void)
 	if (GAP_OPN != GAP_EXT || !nw ||
 	    !print_Yn("Equal affine gaps found, switch to Needleman-Wunsch?"))
 		return ARG_VALID();
-	GAP_PEN = GAP_OPN;
-	GAP_OPN = 0;
-	GAP_EXT = 0;
 	ALIGNER = nw;
 	return ARG_VALID();
 }

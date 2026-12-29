@@ -52,12 +52,7 @@ struct letters {
 
 template <method M> d_static s32 d_bias()
 {
-	if constexpr (M == nw)
-		return C.pen;
-	if constexpr (M == ga)
-		return C.ext;
-	if constexpr (M == sw)
-		return 0;
+	return d_global<M> ? C.ext : 0;
 }
 
 template <method M> d_static s32 d_edge(u32 n)

@@ -6,7 +6,7 @@ FLAGS=("" "-z 1" "-W")
 
 MATRIX="blosum62"
 
-NW_PENALTY=4
+NW_GAP_OPEN=4
 SW_GAP_OPEN=10
 SW_GAP_EXTEND=1
 GA_GAP_OPEN=10
@@ -125,7 +125,7 @@ for i in "${!DATASETS[@]}"; do
         read -r -a flag_args <<< "$flag"
         args+=("${flag_args[@]}")
     fi
-    run_profile "$dataset" nw -p "$NW_PENALTY" "${args[@]}"
+    run_profile "$dataset" nw -s "$NW_GAP_OPEN" "${args[@]}"
     run_profile "$dataset" ga -s "$GA_GAP_OPEN" -e "$GA_GAP_EXTEND" "${args[@]}"
     run_profile "$dataset" sw -s "$SW_GAP_OPEN" -e "$SW_GAP_EXTEND" "${args[@]}"
 done

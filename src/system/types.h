@@ -26,7 +26,7 @@ constexpr s32 SCORE_MIN = INT32_MIN / 2;
 
 constexpr u32 SEQ_N_MIN = 2;
 constexpr u32 SEQ_LEN_MIN = 1;
-constexpr u32 SEQ_LEN_MAX = UINT32_MAX - 1;
+constexpr u32 SEQ_LEN_MAX = INT32_MAX - 1;
 
 #define LEN_BAD(l) ((l) < SEQ_LEN_MIN || (l) > SEQ_LEN_MAX)
 #define SEQ_BAD(s) (!*(s))

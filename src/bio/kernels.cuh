@@ -44,9 +44,7 @@ struct constants {
 	u32 *order;
 	u8 *codes;
 	u32 num;
-	s32 pen;
-	s32 opn;
-	s32 ext;
+	s32 opn, ext;
 	s32 sub[SUB_DIM * SUB_DIM];
 };
 

@@ -125,7 +125,7 @@ static void print_filter(void)
 		pwarnm("Filter: Ignored");
 }
 
-ARGS_EXTERN(gap_penalty, list_matrices);
+ARGS_EXTERN(gap_open, list_matrices);
 
 ARGUMENT(filter_threshold) = {
 	.opt = 'f',
@@ -137,6 +137,6 @@ ARGUMENT(filter_threshold) = {
 	.parse_callback = parse_filter,
 	.action_callback = print_filter,
 	.action_phase = ARG_CALLBACK_IF_SET,
-	.action_order = ARG_ORDER_AFTER(&gap_penalty),
+	.action_order = ARG_ORDER_AFTER(&gap_open),
 	.help_order = ARG_ORDER_AFTER(&list_matrices),
 };

@@ -321,7 +321,6 @@ bool align_cuda(struct input in, struct output out)
 {
 	struct constants C = {
 		.num = in.num,
-		.pen = GAP_PEN,
 		.opn = GAP_OPN,
 		.ext = GAP_EXT,
 	};
