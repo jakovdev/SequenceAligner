@@ -57,18 +57,47 @@ template <method M> d_static s32 d_bias()
 		return 0;
 }
 
-template <method M, kernel_type T> d_static s32 d_edge(u32 n)
+template <method M> d_static s32 d_edge(u32 n)
 {
-	s32 h = 0;
+	if constexpr (M == ga) {
+		if (!n)
+			return 0;
+		s32 step = max(C.opn, C.ext) - C.ext;
+		s32 first = max(C.opn, SCORE_MIN + C.ext) - C.ext;
+		return static_cast<s32>(n - 1) * step + first;
+	}
+	return 0;
+}
+
+template <method M> d_static s32 d_open()
+{
+	return C.opn - (M == ga ? C.ext : 0);
+}
+
+template <method M> d_static s32 d_gap(s32 h)
+{
+	return M == sw ? h + d_open<M>() : SCORE_MIN;
+}
+
+template <method M>
+d_static s32 d_cell(s32 v, s32 up, s32 left, s32 &e, s32 &x, s32 &score)
+{
 	if constexpr (M == nw)
-		h = static_cast<s32>(n) * C.pen;
-	if constexpr (M == ga)
-		h = n ? static_cast<s32>(n - 1) * max(C.opn, C.ext) +
-				    max(C.opn, SCORE_MIN + C.ext) :
-			0;
-	if constexpr (T == KERNEL_PROFILE)
-		h -= static_cast<s32>(n) * d_bias<M>();
-	return h;
+		v = max(v, max(up, left));
+	if constexpr (M == ga) {
+		x = max(left + d_open<M>(), x);
+		e = max(up + d_open<M>(), e);
+		v = max(v, max(x, e));
+	}
+	if constexpr (M == sw) {
+		v = max(v, max(x, e));
+		v = max(v, 0);
+		score = max(score, v);
+		s32 open = v + d_open<M>();
+		x = max(x + C.ext, open);
+		e = max(e + C.ext, open);
+	}
+	return v;
 }
 
 template <u32 B> d_static s32 d_byte(int word)
@@ -80,8 +109,8 @@ template <u32 B> d_static s32 d_byte(int word)
 }
 
 template <method M, u32 B, u32 N>
-d_static void d_column(const int (&word)[N], s32 opn, s32 ext, quad &left,
-		       quad &left_x, s32 &h, s32 &e, s32 &diag, s32 &score)
+d_static void d_column(const int (&word)[N], quad &left, quad &left_x, s32 &h,
+		       s32 &e, s32 &diag, s32 &score)
 {
 	s32 up = h;
 	s32 eu = e;
@@ -92,18 +121,8 @@ d_static void d_column(const int (&word)[N], s32 opn, s32 ext, quad &left,
 	for (u32 t = 0; t < N; ++t) {
 		s32 v = d + d_byte<B>(word[t]) - 2 * d_bias<M>();
 		s32 hl = left.v[t];
+		v = d_cell<M>(v, up, hl, eu, left_x.v[t], score);
 		d = hl;
-		if constexpr (M == nw)
-			v = max(v, max(up, hl));
-		if constexpr (M == ga || M == sw) {
-			left_x.v[t] = max(hl + opn, left_x.v[t] + ext);
-			eu = max(up + opn, eu + ext);
-			v = max(v, max(left_x.v[t], eu));
-		}
-		if constexpr (M == sw) {
-			v = max(v, 0);
-			score = max(score, v);
-		}
 		left.v[t] = v;
 		up = v;
 	}
@@ -120,15 +139,13 @@ d_static void d_rows(const pair &p, uintptr_t prof, u32 row, unsigned let,
 	quad *cell = static_cast<quad *>(p.edges) + p.tid +
 		     static_cast<usz>(row / TILE_ROWS) * QUADS * p.stride;
 	u32 at = row % TILE_ROWS;
-	s32 opn = M == ga ? C.opn - C.ext : C.opn;
-	s32 ext = M == sw ? C.ext : 0;
 
 	quad left, lx;
 	if constexpr (FIRST) {
 #pragma unroll
 		for (u32 t = 0; t < N; ++t) {
-			left.v[t] = d_edge<M, KERNEL_PROFILE>(row + t + 1);
-			lx.v[t] = SCORE_MIN;
+			left.v[t] = d_edge<M>(row + t + 1);
+			lx.v[t] = d_gap<M>(left.v[t]);
 		}
 	} else if constexpr (N == TILE_ROWS) {
 		left = cell[0];
@@ -158,13 +175,13 @@ d_static void d_rows(const pair &p, uintptr_t prof, u32 row, unsigned let,
 				code[t]));
 
 		u32 k = g * TILE_ROWS;
-		d_column<M, 0>(word, opn, ext, left, lx, h[k], e[k], dg, score);
+		d_column<M, 0>(word, left, lx, h[k], e[k], dg, score);
 		++k;
-		d_column<M, 1>(word, opn, ext, left, lx, h[k], e[k], dg, score);
+		d_column<M, 1>(word, left, lx, h[k], e[k], dg, score);
 		++k;
-		d_column<M, 2>(word, opn, ext, left, lx, h[k], e[k], dg, score);
+		d_column<M, 2>(word, left, lx, h[k], e[k], dg, score);
 		++k;
-		d_column<M, 3>(word, opn, ext, left, lx, h[k], e[k], dg, score);
+		d_column<M, 3>(word, left, lx, h[k], e[k], dg, score);
 	}
 
 	if constexpr (LAST)
@@ -187,10 +204,10 @@ d_static void d_stripe(const pair &p, u32 c0, s32 &score)
 	s32 h[W], e[W];
 #pragma unroll
 	for (u32 k = 0; k < W; ++k) {
-		h[k] = d_edge<M, T>(c0 + k + 1);
-		e[k] = SCORE_MIN;
+		h[k] = d_edge<M>(c0 + k + 1);
+		e[k] = d_gap<M>(h[k]);
 	}
-	s32 diag = d_edge<M, T>(c0);
+	s32 diag = d_edge<M>(c0);
 
 	uintptr_t prof = reinterpret_cast<uintptr_t>(
 		p.prof + static_cast<usz>(c0 / TILE_ROWS) * PROF_CODES);
@@ -228,47 +245,42 @@ d_static void d_stripe(const pair &p, u32 c0, s32 &score)
 		if (!LAST || k < p.l2 - c0)
 			code = p.s2[c0 + k];
 		c2[k] = code * SUB_DIM;
-		h[k] = d_edge<M, T>(c0 + k + 1);
-		e[k] = SCORE_MIN;
+		h[k] = d_edge<M>(c0 + k + 1);
+		e[k] = d_gap<M>(h[k]);
 	}
 
 	cell *edge = static_cast<cell *>(p.edges) + p.tid;
-	s32 diag = d_edge<M, T>(c0);
+	s32 diag = d_edge<M>(c0);
 	for (u32 row = 0; row < p.l1; ++row) {
-		cell left;
-		if constexpr (FIRST)
-			left = { d_edge<M, T>(row + 1), SCORE_MIN };
-		else
-			left = edge[row * p.stride];
+		s32 hl, x = 0;
+		if constexpr (FIRST) {
+			hl = d_edge<M>(row + 1);
+			x = d_gap<M>(hl);
+		} else {
+			hl = edge[row * p.stride].h;
+			if constexpr (M == ga || M == sw)
+				x = edge[row * p.stride].x;
+		}
 
 		const s32 *col = p.direct + p.s1[row];
 		s32 d = diag;
-		s32 hl = left.h;
-		s32 x = left.x;
-		diag = left.h;
+		diag = hl;
 
 #pragma unroll
 		for (u32 k = 0; k < W; ++k) {
 			s32 up = h[k];
-			s32 v = d + col[c2[k]];
-			if constexpr (M == nw)
-				v = max(v, max(up, hl) + C.pen);
-			if constexpr (M == ga || M == sw) {
-				x = max(hl + C.opn, x + C.ext);
-				e[k] = max(up + C.opn, e[k] + C.ext);
-				v = max(v, max(x, e[k]));
-			}
-			if constexpr (M == sw) {
-				v = max(v, 0);
-				score = max(score, v);
-			}
+			s32 v = d_cell<M>(d + col[c2[k]], up, hl, e[k], x,
+					  score);
 			d = up;
 			h[k] = v;
 			hl = v;
 		}
 
-		if constexpr (!LAST)
-			edge[row * p.stride] = { hl, x };
+		if constexpr (!LAST) {
+			edge[row * p.stride].h = hl;
+			if constexpr (M == ga || M == sw)
+				edge[row * p.stride].x = x;
+		}
 	}
 
 	if constexpr (LAST && (M == nw || M == ga)) {
@@ -305,7 +317,7 @@ template <method M, kernel_type T, u32 W> d_static s32 d_pairwise(const pair &p)
 		d_tail<M, T, W, false>(p, c0, score);
 	}
 
-	if constexpr (T == KERNEL_PROFILE && (M == nw || M == ga))
+	if constexpr (M == nw || M == ga)
 		score += d_bias<M>() * static_cast<s32>(p.l1 + p.l2);
 	return score;
 }
@@ -320,7 +332,9 @@ d_static void d_align(const kernel_args &a)
 		for (u32 t = threadIdx.x; t < SIZE; t += blockDim.x) {
 			u32 c = t / SUB_DIM;
 			u32 a = t % SUB_DIM;
-			s[t] = c < SUB_DIM ? C.sub[a * SUB_DIM + c] : SCORE_MIN;
+			s[t] = c < SUB_DIM ? C.sub[a * SUB_DIM + c] -
+						     2 * d_bias<M>() :
+					     SCORE_MIN;
 		}
 		__syncthreads();
 		direct = s;
@@ -374,11 +388,11 @@ __global__ void kernel_profile(kernel_args args)
 {
 	usz tid = static_cast<usz>(blockIdx.x) * blockDim.x + threadIdx.x;
 	usz threads = static_cast<usz>(gridDim.x) * blockDim.x;
-	usz words = static_cast<usz>(args.cols) * PROF_CODES;
+	usz words = static_cast<usz>(args.cols) * SUB_DIM;
 	usz base = profile_row(C.meta[args.first], args.first);
 	for (usz n = tid; n < words; n += threads) {
-		u32 j = args.first + static_cast<u32>(n / PROF_CODES);
-		u32 c = static_cast<u32>(n % PROF_CODES);
+		u32 j = args.first + static_cast<u32>(n / SUB_DIM);
+		u32 c = static_cast<u32>(n % SUB_DIM);
 		struct meta m = C.meta[j];
 		const u8 *s = C.codes + m.off;
 		int *dst =
@@ -386,7 +400,7 @@ __global__ void kernel_profile(kernel_args args)
 
 		unsigned word = 0;
 		for (u32 row = 0; row < m.len; ++row) {
-			s32 v = c < SUB_DIM ? C.sub[c * SUB_DIM + s[row]] : 0;
+			s32 v = C.sub[c * SUB_DIM + s[row]];
 			word |= static_cast<unsigned>(v & 0xFF)
 				<< (8 * (row % TILE_ROWS));
 			if (row % TILE_ROWS != TILE_ROWS - 1 && row + 1 < m.len)

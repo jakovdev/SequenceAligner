@@ -19,7 +19,7 @@ constexpr usz batch_cells = (usz)1 << 35;
 constexpr usz profile_bytes = 64 << 20;
 constexpr usz profile_row_bytes = PROF_CODES * sizeof(int);
 /* TODO: Tune */
-constexpr usz probe_pairs = 2 << 20;
+constexpr usz probe_pairs = 1 << 16;
 constexpr usz probe_min_ratio = 200;
 constexpr double probe_at[] = { 0.71, 0.41, 0.91 };
 constexpr float probe_margin = 1.1f;
@@ -263,7 +263,7 @@ static CUresult cuda_kernel_launch(const struct cuda_launch *l)
 	};
 	void *params[] = { &args };
 
-	usz words = (usz)args.cols * PROF_CODES;
+	usz words = (usz)args.cols * SUB_DIM;
 	unsigned grid = min((words + PROFILE_BLOCK - 1) / PROFILE_BLOCK, 4096);
 	if (kernel_variants[l->variant].type == KERNEL_PROFILE)
 		TRY(cuLaunchKernel(cu.profile, grid, 1, 1, PROFILE_BLOCK, 1, 1,
