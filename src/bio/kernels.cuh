@@ -7,11 +7,13 @@ extern "C" {
 
 #include "system/types.h"
 
-constexpr u32 TILE_ROWS = 4;
+constexpr u32 TILE_ROWS = sizeof(int);
 constexpr u32 PROF_CODES = 32;
 constexpr unsigned PROFILE_BLOCK = 256;
+static_assert(SUB_DIM < PROF_CODES);
 
-#define profile_row(m, j) (((usz)(m).off + 3 * (usz)(j)) / TILE_ROWS)
+#define profile_row(m, j) \
+	(((usz)(m).off + (TILE_ROWS - 1) * (usz)(j)) / TILE_ROWS)
 #define profile_tiles(len) (((usz)(len) + TILE_ROWS - 1) / TILE_ROWS)
 
 #define KERNEL_VARIANTS(X) \

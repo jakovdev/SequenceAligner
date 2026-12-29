@@ -22,7 +22,6 @@ constexpr u32 SUB_DIM = 24;
 constexpr u32 LUT_SIZE = 1 << 7;
 
 constexpr s32 SCORE_MIN = INT32_MIN / 2;
-constexpr s16 SCORE_MIN16 = INT16_MIN / 2;
 
 constexpr u32 SEQ_N_MIN = 2;
 constexpr u32 SEQ_LEN_MIN = 1;

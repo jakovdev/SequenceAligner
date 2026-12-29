@@ -14,15 +14,17 @@
 #include "util/benchmark.h"
 #include "util/macros.h"
 
-constexpr usz batch_size = 64 << 20;
+constexpr usz codes_padding = sizeof(size_t);
+constexpr usz batch_pairs = 64 << 20;
 constexpr usz batch_cells = (usz)1 << 35;
 constexpr usz profile_bytes = 64 << 20;
 constexpr usz profile_row_bytes = PROF_CODES * sizeof(int);
-/* TODO: Tune */
+constexpr usz profile_grid_max = 1 << 12;
 constexpr usz probe_pairs = 1 << 16;
-constexpr usz probe_min_ratio = 200;
-constexpr double probe_at[] = { 0.71, 0.41, 0.91 };
-constexpr float probe_margin = 1.1f;
+constexpr usz probe_min_ratio = 200; /* TODO: Tune */
+constexpr double probe_at[] = { 0.71, 0.41, 0.91 }; /* TODO: Tune */
+constexpr u32 probe_rounds = sizeof(probe_at) / sizeof(*probe_at);
+constexpr float probe_margin = 1.1f; /* TODO: Tune */
 
 static const struct {
 	enum kernel_type type;
@@ -264,7 +266,8 @@ static CUresult cuda_kernel_launch(const struct cuda_launch *l)
 	void *params[] = { &args };
 
 	usz words = (usz)args.cols * SUB_DIM;
-	unsigned grid = min((words + PROFILE_BLOCK - 1) / PROFILE_BLOCK, 4096);
+	unsigned grid = min((words + PROFILE_BLOCK - 1) / PROFILE_BLOCK,
+			    profile_grid_max);
 	if (kernel_variants[l->variant].type == KERNEL_PROFILE)
 		TRY(cuLaunchKernel(cu.profile, grid, 1, 1, PROFILE_BLOCK, 1, 1,
 				   0, cu.compute, params, NULL));
@@ -359,7 +362,7 @@ bool align_cuda(struct input in, struct output out)
 
 	CALL(cuMemAlloc(&meta, byteof(in.meta, num)));
 	CALL(cuMemAlloc(&order, byteof(h_order, num)));
-	CALL(cuMemAlloc(&codes, codes_size + 8));
+	CALL(cuMemAlloc(&codes, codes_size + codes_padding));
 	CALL(cuMemcpyHtoD(meta, in.meta, byteof(in.meta, num)));
 	CALL(cuMemcpyHtoD(order, h_order, byteof(h_order, num)));
 	CALL(cuMemcpyHtoD(codes, h_codes, codes_size));
@@ -393,7 +396,7 @@ bool align_cuda(struct input in, struct output out)
 	usz fit = avail / 4 * 3 / sizeof(*mat);
 	bool full = mat && pairs <= fit;
 	bool stream = mat && !full;
-	usz cap = min(max(num, batch_size), pairs);
+	usz cap = min(max(num, batch_pairs), pairs);
 	if (!full)
 		cap = min(cap, fit / (stream ? 2 : 1));
 	if (cap < num - 1) {
@@ -420,7 +423,7 @@ bool align_cuda(struct input in, struct output out)
 		c[v] = threads < (usz)cu.block[v] ? FLT_MAX : 0;
 
 	bool tune = pairs / probe_min_ratio >= probe_pairs;
-	for (u32 round = 0; tune && round < 3; round++) {
+	for (u32 round = 0; tune && round < probe_rounds; round++) {
 		run.first = max((usz)(probe_at[round] * (double)num), 1);
 		run.end = cuda_batch_end(in, run.first, limits);
 		if (!round) /* warmup */

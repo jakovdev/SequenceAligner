@@ -8,6 +8,9 @@ __constant__ struct constants C;
 enum class method { nw, ga, sw };
 using enum method;
 
+template <method M> constexpr bool d_affine = M == ga || M == sw;
+template <method M> constexpr bool d_global = M == nw || M == ga;
+
 struct __align__(16) quad {
 	s32 v[TILE_ROWS];
 };
@@ -108,6 +111,18 @@ template <u32 B> d_static s32 d_byte(int word)
 	return v;
 }
 
+template <method M, u32 W>
+d_static void d_final(const s32 (&h)[W], u32 cols, s32 &score)
+{
+	if constexpr (d_global<M>) {
+#pragma unroll
+		for (u32 k = 0; k < W; ++k) {
+			if (k + 1 == cols)
+				score = h[k];
+		}
+	}
+}
+
 template <method M, u32 B, u32 N>
 d_static void d_column(const int (&word)[N], quad &left, quad &left_x, s32 &h,
 		       s32 &e, s32 &diag, s32 &score)
@@ -135,7 +150,7 @@ template <method M, bool FIRST, bool LAST, u32 N, u32 W>
 d_static void d_rows(const pair &p, uintptr_t prof, u32 row, unsigned let,
 		     s32 (&h)[W], s32 (&e)[W], s32 &diag, s32 &score)
 {
-	constexpr u32 QUADS = M == nw ? 1 : 2;
+	constexpr u32 QUADS = d_affine<M> ? 2 : 1;
 	quad *cell = static_cast<quad *>(p.edges) + p.tid +
 		     static_cast<usz>(row / TILE_ROWS) * QUADS * p.stride;
 	u32 at = row % TILE_ROWS;
@@ -149,11 +164,11 @@ d_static void d_rows(const pair &p, uintptr_t prof, u32 row, unsigned let,
 		}
 	} else if constexpr (N == TILE_ROWS) {
 		left = cell[0];
-		if constexpr (M == ga || M == sw)
+		if constexpr (d_affine<M>)
 			lx = cell[p.stride];
 	} else {
 		left.v[0] = cell[0].v[at];
-		if constexpr (M == ga || M == sw)
+		if constexpr (d_affine<M>)
 			lx.v[0] = cell[p.stride].v[at];
 	}
 
@@ -188,11 +203,11 @@ d_static void d_rows(const pair &p, uintptr_t prof, u32 row, unsigned let,
 		return;
 	else if constexpr (N == TILE_ROWS) {
 		cell[0] = left;
-		if constexpr (M == ga || M == sw)
+		if constexpr (d_affine<M>)
 			cell[p.stride] = lx;
 	} else {
 		cell[0].v[at] = left.v[0];
-		if constexpr (M == ga || M == sw)
+		if constexpr (d_affine<M>)
 			cell[p.stride].v[at] = lx.v[0];
 	}
 }
@@ -224,13 +239,8 @@ d_static void d_stripe(const pair &p, u32 c0, s32 &score)
 						  score);
 	}
 
-	if constexpr (LAST && (M == nw || M == ga)) {
-#pragma unroll
-		for (u32 k = 0; k < W; ++k) {
-			if (k + 1 == p.l2 - c0)
-				score = h[k];
-		}
-	}
+	if constexpr (LAST)
+		d_final<M>(h, p.l2 - c0, score);
 }
 
 template <method M, kernel_type T, u32 W, bool FIRST, bool LAST>
@@ -258,7 +268,7 @@ d_static void d_stripe(const pair &p, u32 c0, s32 &score)
 			x = d_gap<M>(hl);
 		} else {
 			hl = edge[row * p.stride].h;
-			if constexpr (M == ga || M == sw)
+			if constexpr (d_affine<M>)
 				x = edge[row * p.stride].x;
 		}
 
@@ -278,18 +288,13 @@ d_static void d_stripe(const pair &p, u32 c0, s32 &score)
 
 		if constexpr (!LAST) {
 			edge[row * p.stride].h = hl;
-			if constexpr (M == ga || M == sw)
+			if constexpr (d_affine<M>)
 				edge[row * p.stride].x = x;
 		}
 	}
 
-	if constexpr (LAST && (M == nw || M == ga)) {
-#pragma unroll
-		for (u32 k = 0; k < W; ++k) {
-			if (k + 1 == p.l2 - c0)
-				score = h[k];
-		}
-	}
+	if constexpr (LAST)
+		d_final<M>(h, p.l2 - c0, score);
 }
 
 template <method M, kernel_type T, u32 W, bool FIRST>
@@ -317,7 +322,7 @@ template <method M, kernel_type T, u32 W> d_static s32 d_pairwise(const pair &p)
 		d_tail<M, T, W, false>(p, c0, score);
 	}
 
-	if constexpr (M == nw || M == ga)
+	if constexpr (d_global<M>)
 		score += d_bias<M>() * static_cast<s32>(p.l1 + p.l2);
 	return score;
 }

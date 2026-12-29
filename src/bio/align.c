@@ -15,6 +15,7 @@
 
 constexpr u32 QUERY_MIN = 32;
 constexpr u32 QUERY_MAX = 1024;
+static_assert(WINDOW_MIN >= LANES_08);
 
 struct groups {
 	struct group *list;
@@ -42,7 +43,7 @@ static void align_worker(void *p)
 	void *memory = alloc_cl(t->memory_size);
 	if (!memory) {
 		atomic_store_explicit(&t->oom, true, memory_order_relaxed);
-		goto oom_worker;
+		goto done;
 	}
 	if (t->kernel.init)
 		t->kernel.init(memory);
@@ -52,12 +53,12 @@ static void align_worker(void *p)
 		.letters = t->groups.letters,
 		.matrix = t->matrix,
 	};
-begin:
+next_block:
 	if (atomic_load_explicit(&t->oom, memory_order_relaxed))
-		goto oom_worker;
+		goto done;
 	usz cur = atomic_fetch_add_explicit(&t->cnt, 1, memory_order_relaxed);
 	if (cur >= blocks)
-		goto oom_worker;
+		goto done;
 
 	usz hi = num - cur * queries;
 	usz lo = hi > queries ? hi - queries : 1;
@@ -85,9 +86,9 @@ begin:
 		if (g->idx_min < hi - 1)
 			t->kernel.run(&batch, g, memory);
 	}
-	progress_add((lo + hi - 1) * (hi - lo) / 2);
-	goto begin;
-oom_worker:
+	progress_add(alignments(hi) - alignments(lo));
+	goto next_block;
+done:
 	free_al(memory);
 }
 
@@ -184,6 +185,9 @@ oom_groups_list:
 	free(groups.list);
 oom_codes:
 	free(codes);
-	success ? bench_align_print() : perr("Out of memory for Alignment");
+	if (success)
+		bench_align_print();
+	else
+		perr("Out of memory for Alignment");
 	return success;
 }

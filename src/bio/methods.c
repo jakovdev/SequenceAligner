@@ -9,6 +9,14 @@
 constexpr u32 TABLE_DIM = 32;
 constexpr u32 STRIPE_MAX = 8;
 constexpr usz TABLE_BYTES = (SUB_DIM * TABLE_DIM * sizeof(s32) + 63) / 64 * 64;
+constexpr s16 W16_SCORE_MIN = INT16_MIN / 2;
+constexpr u32 W16_LEN_MAX = 8000;
+constexpr u64 W16_PEN_MAX = 16000;
+constexpr s32 W08_SCORE_MAX = INT8_MAX;
+constexpr s32 W08_LANE_MAX = UINT8_MAX;
+constexpr s32 W08_SUM_MAX = UINT16_MAX;
+static_assert(SUB_DIM < TABLE_DIM);
+static_assert(LANES_08 <= 64);
 
 struct rules {
 	enum gap_model gap;
@@ -82,10 +90,16 @@ static bool rules_w16(struct rules R, u32 len)
 {
 	s32 lo, hi;
 	range_sub(&lo, &hi);
-	u64 m = (u64)max(llabs(lo), llabs(hi));
-	u64 p = R.gap == AFFINE ? (u64)max(llabs(GAP_OPN), llabs(GAP_EXT)) :
-				  (u64)llabs(GAP_PEN);
-	return len <= 8000 && (2 * (u64)len + 2) * (max(m, p) + 2 * p) <= 16000;
+	u64 up = (u64)max(hi, 0);
+	u64 down = (u64) - (int64_t)min(lo, 0);
+	u64 ext = (u64)llabs(rules_ext(R));
+	u64 pen = max((u64)llabs(rules_opn(R)), ext);
+	if (3 * pen + down > W16_PEN_MAX)
+		return false;
+	if (R.local)
+		return (u64)len * up <= INT16_MAX;
+	return len <= W16_LEN_MAX &&
+	       ((u64)len + 1) * (up + 2 * ext) + pen <= INT16_MAX;
 }
 
 static bool rules_w08(struct rules R, u32 len)
@@ -93,23 +107,23 @@ static bool rules_w08(struct rules R, u32 len)
 	s32 lo, hi;
 	range_sub(&lo, &hi);
 	if (R.local)
-		return hi - min(lo, 0) <= INT8_MAX;
+		return hi - min(lo, 0) <= W08_SCORE_MAX;
 
 	int64_t opn = -(int64_t)rules_opn(R);
 	int64_t ext = -(int64_t)rules_ext(R);
 	int64_t top = max(hi + 2 * opn, 2 * opn - 2 * ext);
-	if (opn < ext || top > INT8_MAX)
+	if (opn < ext || top > W08_SCORE_MAX)
 		return false;
 	if (R.gap == AFFINE && lo + opn + ext < 0)
 		return false;
-	return len <= UINT16_MAX / max(top, 1);
+	return len <= W08_SUM_MAX / max(top, 1);
 }
 
 INLINE vec score_min(enum width W)
 {
 	if (W == W08)
 		return vsplat(W, 0);
-	return vsplat(W, W == W32 ? SCORE_MIN : SCORE_MIN16);
+	return vsplat(W, W == W32 ? SCORE_MIN : W16_SCORE_MIN);
 }
 
 INLINE vec gap_add(enum width W, vec a, vec pen)
@@ -155,14 +169,14 @@ INLINE void dp_init(struct rules R, enum width W, void *table)
 		pad = 0;
 	} else {
 		bias = R.local ? 0 : -2 * rules_ext(R);
-		pad = R.local ? (W == W32 ? SCORE_MIN : SCORE_MIN16) : bias;
+		pad = R.local ? (W == W32 ? SCORE_MIN : W16_SCORE_MIN) : bias;
 	}
 
 	for (u32 a = 0; a < SUB_DIM; a++) {
 		for (u32 b = 0; b < TABLE_DIM; b++) {
 			s32 v = 0;
 			if (b < SUB_DIM)
-				v = SUB[a][b] + bias;
+				v = SUB[b][a] + bias;
 			else if (b == SUB_DIM)
 				v = pad;
 			u32 at = a * TABLE_DIM + b;
@@ -358,8 +372,8 @@ INLINE struct dp dp_setup(struct rules R, enum width W, const struct batch *b,
 		p.opn = vsplat(W, rules_ext(R) - opn);
 	} else if (R.local && W == W08) {
 		p.bias = vsplat(W, bias_local());
-		p.opn = vsplat(W, min(-opn, UINT8_MAX));
-		p.ext = vsplat(W, min(-GAP_EXT, UINT8_MAX));
+		p.opn = vsplat(W, min(-opn, W08_LANE_MAX));
+		p.ext = vsplat(W, min(-GAP_EXT, W08_LANE_MAX));
 	} else if (R.local) {
 		p.opn = vsplat(W, opn);
 		p.ext = vsplat(W, GAP_EXT);
@@ -415,16 +429,21 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 }
 
 INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
-		     const struct view *v, u32 j, void *m, s32 *score)
+		     const struct view *v, u32 j, void *m, u64 over, s32 *score)
 {
+	u64 chunk = ((u64)1 << vlanes(W)) - 1;
 	struct region r = region(m, b->in->max);
 	dp_init(R, W, r.table);
 	for (u32 l0 = 0; l0 < v->count; l0 += vlanes(W)) {
+		if (!(over >> l0 & chunk))
+			continue;
 		struct view s = *v;
 		s.letters += l0;
 		s.idx += l0;
 		s.len += l0;
 		s.count = min(v->count - l0, vlanes(W));
+		s.len_min = s.len[0];
+		s.len_max = s.len[s.count - 1];
 		struct dp p = dp_setup(R, W, b, &s, &r);
 		dp_scores(R, W, b, &s, &p, j, score + l0);
 	}
@@ -432,12 +451,13 @@ INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
 
 [[gnu::noinline, gnu::cold]]
 static void dp_overflow(struct rules R, const struct batch *b,
-			const struct view *v, u32 j, void *m, s32 *score)
+			const struct view *v, u32 j, void *m, u64 over,
+			s32 *score)
 {
-	if (rules_w16(R, b->in->max))
-		dp_rerun(R, W16, b, v, j, m, score);
+	if (rules_w16(R, min(b->in->meta[j].len, v->len_max)))
+		dp_rerun(R, W16, b, v, j, m, over, score);
 	else
-		dp_rerun(R, W32, b, v, j, m, score);
+		dp_rerun(R, W32, b, v, j, m, over, score);
 }
 
 INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
@@ -454,7 +474,7 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 		.len_max = g->len_max,
 	};
 	const struct dp p = dp_setup(R, W, b, &v, &r);
-	s32 limit = R.local && W == W08 ? UINT8_MAX - vlane(W, p.bias, 0) : 0;
+	s32 lim = R.local && W == W08 ? W08_LANE_MAX - vlane(W, p.bias, 0) : 0;
 
 	for (u32 q = 0; q < b->n; q++) {
 		u32 j = b->lo + q;
@@ -464,12 +484,13 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 		dp_scores(R, W, b, &v, &p, j, score);
 
 		if (R.local && W == W08) {
-			bool over = false;
+			u64 over = 0;
 			for (u32 l = 0; l < v.count; l++)
-				over |= score[l] >= limit;
+				over |= (u64)(score[l] >= lim) << l;
 			if (over)
 				dp_overflow(R, b, &v, j,
-					    m + dp_region(b->in->max), score);
+					    m + dp_region(b->in->max), over,
+					    score);
 		}
 
 		if (!b->matrix)
