@@ -91,7 +91,7 @@ static bool rules_w16(struct rules R, u32 len)
 	s32 lo, hi;
 	range_sub(&lo, &hi);
 	u64 up = (u64)max(hi, 0);
-	u64 down = (u64) - (int64_t)min(lo, 0);
+	u64 down = (u64)(-(s64)min(lo, 0));
 	u64 ext = (u64)llabs(rules_ext(R));
 	u64 pen = max((u64)llabs(rules_opn(R)), ext);
 	if (3 * pen + down > W16_PEN_MAX)
@@ -109,9 +109,9 @@ static bool rules_w08(struct rules R, u32 len)
 	if (R.local)
 		return hi - min(lo, 0) <= W08_SCORE_MAX;
 
-	int64_t opn = -(int64_t)rules_opn(R);
-	int64_t ext = -(int64_t)rules_ext(R);
-	int64_t top = max(hi + 2 * opn, 2 * opn - 2 * ext);
+	s64 opn = -(s64)rules_opn(R);
+	s64 ext = -(s64)rules_ext(R);
+	s64 top = max(hi + 2 * opn, 2 * opn - 2 * ext);
 	if (opn < ext || top > W08_SCORE_MAX)
 		return false;
 	if (R.gap == AFFINE && lo + opn + ext < 0)

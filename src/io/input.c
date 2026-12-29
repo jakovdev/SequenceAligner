@@ -149,7 +149,7 @@ reader_success:
 
 static int compare_keys(const void *a, const void *b)
 {
-	uint64_t x = *(const uint64_t *)a, y = *(const uint64_t *)b;
+	u64 x = *(const u64 *)a, y = *(const u64 *)b;
 	return (x > y) - (x < y);
 }
 
