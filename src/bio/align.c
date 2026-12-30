@@ -156,9 +156,6 @@ bool align_cpu(struct input in, struct output out)
 	usz queries = (num - 1) / ((usz)THREAD_NUM * 8);
 	queries = min(max(queries, QUERY_MIN), QUERY_MAX);
 	usz blocks = (num - 1 + queries - 1) / queries;
-	pverb("Running %d threads with:", THREAD_NUM);
-	pverbl("%zu lanes, %zu groups, %zu queries, %zu blocks", lanes,
-	       groups.num, queries, blocks);
 	struct thread_align t = {
 		.in = in,
 		.groups = groups,
@@ -173,6 +170,9 @@ bool align_cpu(struct input in, struct output out)
 
 	bench_align_end();
 	usz alignments = pair_count(num);
+	pverb("Running %d threads with:", THREAD_NUM);
+	pverbl("%zu lanes, %zu groups, %zu queries, %zu blocks", lanes,
+	       groups.num, queries, blocks);
 	pinfo("Performing %zu pairwise alignments", alignments);
 	progress_start(alignments, THREAD_NUM, 250, "Aligning sequences");
 	bench_align_start();

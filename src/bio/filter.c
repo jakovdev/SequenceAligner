@@ -84,8 +84,10 @@ bool filter(struct input *in)
 	progress_start(num - 1, THREAD_NUM, 250, "Filtering sequences");
 	bench_filter_start();
 	parallelize(filter_worker, &t);
+	bench_filter_end();
 	progress_end(true);
 
+	bench_filter_start();
 	in->max = 0;
 	in->num = 0;
 	for (u32 read = 0, used = 0; read < num; read++) {

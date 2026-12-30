@@ -441,9 +441,9 @@ bool align_cuda(struct input in, struct output out)
 		for (usz v = 0; v < variant_n; v++)
 			c[v] = c[v] > c[best] * probe_margin ? FLT_MAX : c[v];
 	}
-	pverb("Using CUDA Kernel: %s", kernel_variants[best].suffix);
 
 	bench_align_end();
+	pverb("Using CUDA Kernel: %s", kernel_variants[best].suffix);
 	pinfo("Performing %zu pairwise alignments", pairs);
 	progress_start(pairs, 1, 250, "Aligning sequences");
 	bench_align_start();
