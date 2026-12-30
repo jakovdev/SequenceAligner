@@ -2,12 +2,16 @@
 #include <print.h>
 #include <progress.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "io/input.h"
 #include "system/os.h"
 #include "util/benchmark.h"
 #include "util/macros.h"
+
+constexpr u32 WAIT_NONE = 0;
+constexpr u32 WAIT_CLOSED = UINT32_MAX;
 
 static float threshold;
 
@@ -16,9 +20,62 @@ enum : u8 { STATE_LOST = 1, STATE_KEPT = 2 };
 struct thread_filter {
 	struct input in;
 	_Atomic u8 *states;
+	_Atomic u32 *waiters;
+	u32 *next;
+	u32 *resume;
 	float threshold;
 	alignas(64) _Atomic usz cnt;
 };
+
+static bool similar(const struct thread_filter *t, u32 j, u32 i)
+{
+	struct meta m1 = t->in.meta[j];
+	struct meta m2 = t->in.meta[i];
+	const u8 *restrict s1 = t->in.seqs + m1.off;
+	const u8 *restrict s2 = t->in.seqs + m2.off;
+	if (LEN_BAD(m1.len) || LEN_BAD(m2.len) || SEQ_BAD(s1) || SEQ_BAD(s2))
+		unreachable_release();
+
+	u32 ml = min(m1.len, m2.len);
+	u32 matches = 0;
+	for (u32 k = 0; k < ml; k++)
+		matches += s1[k] == s2[k];
+	return (float)matches / (float)ml >= t->threshold;
+}
+
+static bool park_j_until_i(struct thread_filter *t, u32 j, u32 i)
+{
+	t->resume[j] = i;
+	u32 head = atomic_load_explicit(&t->waiters[i], memory_order_acquire);
+	do {
+		if (head == WAIT_CLOSED)
+			return false;
+		t->next[j] = head;
+	} while (!atomic_compare_exchange_weak_explicit(&t->waiters[i], &head,
+							j, memory_order_release,
+							memory_order_acquire));
+	return true;
+}
+
+static u8 resolve(struct thread_filter *t, u32 j)
+{
+	for (u32 i = t->resume[j]; i < j; i++) {
+		u8 state = atomic_load_explicit(&t->states[i],
+						memory_order_acquire);
+		if (state == STATE_LOST || !similar(t, j, i))
+			continue;
+
+		if (!state) {
+			if (park_j_until_i(t, j, i))
+				return 0;
+			state = atomic_load_explicit(&t->states[i],
+						     memory_order_acquire);
+		}
+		if (state == STATE_KEPT)
+			return STATE_LOST;
+	}
+	return STATE_KEPT;
+}
 
 static void filter_worker(void *p)
 {
@@ -29,35 +86,28 @@ begin:
 	if (cur >= total)
 		return;
 
-	u32 j = (u32)(cur + 1);
-	u8 res = STATE_KEPT;
-	struct meta m1 = t->in.meta[j];
-	const u8 *restrict s1 = t->in.seqs + m1.off;
-	for (u32 i = 0; i < j; i++) {
-		u8 state;
-		while (!(state = atomic_load_explicit(&t->states[i],
-						      memory_order_acquire)))
-			__builtin_ia32_pause();
-		if (state == STATE_LOST)
+	u32 ready = (u32)(cur + 1);
+	t->next[ready] = WAIT_NONE;
+	while (ready != WAIT_NONE) {
+		u32 j = ready;
+		ready = t->next[j];
+
+		u8 res = resolve(t, j);
+		if (!res)
 			continue;
 
-		struct meta m2 = t->in.meta[i];
-		const u8 *restrict s2 = t->in.seqs + m2.off;
-		u32 ml = min(m1.len, m2.len);
-		if (LEN_BAD(ml) || SEQ_BAD(s1) || SEQ_BAD(s2))
-			unreachable_release();
+		atomic_store_explicit(&t->states[j], res, memory_order_release);
+		progress_add(1);
 
-		u32 matches = 0;
-		for (u32 k = 0; k < ml; k++)
-			matches += s1[k] == s2[k];
-		if ((float)matches / (float)ml >= t->threshold) {
-			res = STATE_LOST;
-			break;
+		u32 w = atomic_exchange_explicit(&t->waiters[j], WAIT_CLOSED,
+						 memory_order_acq_rel);
+		while (w != WAIT_NONE) {
+			u32 after = t->next[w];
+			t->next[w] = ready;
+			ready = w;
+			w = after;
 		}
 	}
-
-	atomic_store_explicit(&t->states[j], res, memory_order_release);
-	progress_add(1);
 	goto begin;
 }
 
@@ -67,9 +117,18 @@ bool filter(struct input *in)
 		return true;
 
 	u32 num = in->num;
+	progress_start(num - 1, THREAD_NUM, 250, "Filtering sequences");
+	bench_filter_start();
 	_Atomic u8 *states = calloc(num, sizeof(*states));
-	if (!states) {
+	_Atomic u32 *waiters = calloc(num, sizeof(*waiters));
+	u32 *next = calloc(num, sizeof(*next));
+	u32 *resume = calloc(num, sizeof(*resume));
+	if (!states || !waiters || !next || !resume) {
 		perr("Out of memory during sequence filtering");
+		free(resume);
+		free(next);
+		free(waiters);
+		free(states);
 		return false;
 	}
 	atomic_init(&states[0], STATE_KEPT);
@@ -77,16 +136,18 @@ bool filter(struct input *in)
 	struct thread_filter t = {
 		.in = *in,
 		.states = states,
+		.waiters = waiters,
+		.next = next,
+		.resume = resume,
 		.threshold = threshold,
 	};
 	atomic_init(&t.cnt, 0);
-
-	progress_start(num - 1, THREAD_NUM, 250, "Filtering sequences");
-	bench_filter_start();
 	parallelize(filter_worker, &t);
+	free(resume);
+	free(next);
+	free(waiters);
 	bench_filter_end();
 	progress_end(true);
-
 	bench_filter_start();
 	in->max = 0;
 	in->num = 0;
