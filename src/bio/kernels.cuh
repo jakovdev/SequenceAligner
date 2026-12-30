@@ -43,7 +43,6 @@ struct constants {
 	struct meta *meta;
 	u32 *order;
 	u8 *codes;
-	u32 num;
 	s32 opn, ext;
 	s32 sub[SUB_DIM * SUB_DIM];
 };

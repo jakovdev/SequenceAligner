@@ -320,7 +320,6 @@ add_column:
 bool align_cuda(struct input in, struct output out)
 {
 	struct constants C = {
-		.num = in.num,
 		.opn = GAP_OPN,
 		.ext = GAP_EXT,
 	};
