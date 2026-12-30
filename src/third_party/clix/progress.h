@@ -174,14 +174,15 @@ static pthread_cond_t p_cv;
 #define P_WAIT_DESTROY()               \
 	pthread_mutex_destroy(&p_mtx); \
 	pthread_cond_destroy(&p_cv)
-#define P_WAIT(ms)                                    \
-	clock_gettime(CLOCK_REALTIME, &ts);           \
-	ts.tv_sec += (long)(ms) / 1000;               \
-	ts.tv_nsec += ((long)(ms) % 1000) * 1000000L; \
-	ts.tv_sec += ts.tv_nsec / 1000000000L;        \
-	ts.tv_nsec %= 1000000000L;                    \
-	pthread_mutex_lock(&p_mtx);                   \
-	pthread_cond_timedwait(&p_cv, &p_mtx, &ts);   \
+#define P_WAIT(ms)                                          \
+	clock_gettime(CLOCK_REALTIME, &ts);                 \
+	ts.tv_sec += (long)(ms) / 1000;                     \
+	ts.tv_nsec += ((long)(ms) % 1000) * 1000000L;       \
+	ts.tv_sec += ts.tv_nsec / 1000000000L;              \
+	ts.tv_nsec %= 1000000000L;                          \
+	pthread_mutex_lock(&p_mtx);                         \
+	if (P_LOAD(&p_running))                             \
+		pthread_cond_timedwait(&p_cv, &p_mtx, &ts); \
 	pthread_mutex_unlock(&p_mtx)
 #define P_WAIT_SIGNAL()             \
 	pthread_mutex_lock(&p_mtx); \
@@ -194,6 +195,8 @@ static pthread_cond_t p_cv;
 #include <string.h>
 
 static P_THREAD_LOCAL size_t t_done;
+static P_THREAD_LOCAL size_t t_epoch;
+static size_t p_epoch;
 
 static P_ALIGNAS(64) size_t p_done;
 static p_thread_t p_monitor_thrd;
@@ -233,6 +236,10 @@ progress_bool_t progress_start(size_t total, int thrs, int ms, const char *msg)
 	if (!t_limit)
 		t_limit = 1;
 
+	p_epoch++;
+	t_done = 0;
+	t_epoch = p_epoch;
+
 	P_WAIT_RESET();
 	P_STORE(&p_done, 0);
 	P_STORE(&p_running, 1);
@@ -255,7 +262,13 @@ static void progress_flush(void)
 
 void progress_add(size_t a)
 {
-	if (!progress_disable && P_LOAD(&p_running) && (t_done += a) >= t_limit)
+	if (progress_disable || !P_LOAD(&p_running))
+		return;
+	if (t_epoch != p_epoch) {
+		t_epoch = p_epoch;
+		t_done = 0;
+	}
+	if ((t_done += a) >= t_limit)
 		progress_flush();
 }
 
