@@ -2,7 +2,7 @@
 /* author: Jakov Dragičević (github:jakovdev)
  * copyright: MIT License
  *
- * Supports both Windows, common POSIX systems and ANSI C/C++ or later.
+ * Supports both Windows, common POSIX systems and ANSI C/C++ with extensions.
  * If you get declaration errors on POSIX systems define _POSIX_C_SOURCE
  * to >= @c 199309L before including anything in the implementer source file.
  * Documentation ends at `End of documentation`.
@@ -10,7 +10,6 @@
  * Limitations:
  * - Only one progress monitor can be active at a time.
  * - Only prints whole/integer percentage points (0%, 1%, ... 99%, 100%).
- * - Calls progress_bar in 250ms intervals except after progress_end.
  *
  * Quick Start:
  * 1. Before parallel region in main thread call progress_start()
@@ -37,7 +36,7 @@ double time_begin = current_time();
     }
 }
 double time_end = current_time(); // Do not include progress_end() time
-progress_end(); // prints "\rProcessing matrix 100%" by default
+progress_end(true); // prints "\rProcessing matrix 100%" by default
 printf("Matrix processing time: %.2f", time_end - time_begin);
 
  * GPU example:
@@ -51,54 +50,57 @@ while (start < total)
     progress_add(batch);
     start += batch;
 }
-progress_end();
+progress_end(true);
 
  */
 
 #ifndef PROGRESS_H_
 #define PROGRESS_H_
 
-#include <stddef.h>
-#if (defined(__STDC_VERSION__) && __STDC_VERSION__ >= 202311L) || \
-	defined(__cplusplus)
-typedef bool progress_bool_t;
-#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 199901L
-#include <stdbool.h>
-typedef bool progress_bool_t;
+#ifdef _MSC_VER
+typedef unsigned __int64 p_count_t;
 #else
-typedef int progress_bool_t;
+typedef unsigned long long p_count_t;
+#endif
+
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L) || \
+	defined(__cplusplus)
+typedef bool p_bool_t;
+#else
+typedef _Bool p_bool_t;
 #endif
 
 /* Creates a background thread that updates the progress bar every "ms" ms.
  * Must be called from the main thread before starting parallel work.
- * Total is divided by "thrs" to limit updates sent by each thread.
+ * Total is divided by threads to limit updates sent by each thread.
  * Returns false if thread creation fails or already running. */
-progress_bool_t progress_start(size_t total, int thrs, int ms, const char *msg);
+p_bool_t progress_start(p_count_t total, int threads, int ms, const char *msg);
 
 /* Must be called with thread-local work units completed out of total.
  * Does not guarantee immediate update if amount too small.
  * Recommended to call in the outer-most loop with highest amount possible. */
-void progress_add(size_t amount);
+void progress_add(p_count_t amount);
 
 /* Must be called from the main thread after all parallel work completes before
- * starting another progress monitor. Cleans up threads and heap. */
-void progress_end(progress_bool_t success);
+ * starting another progress monitor. Cleans up threads and heap. Passing false
+ * will skip clamping progress to 100%. */
+void progress_end(p_bool_t success);
 
 /* Declares progress_disable, set it to true to disable progress bars */
-#define PROGRESS_EXTERN_DISABLE extern progress_bool_t progress_disable
+#define PROGRESS_EXTERN_DISABLE extern p_bool_t progress_disable
 
 #endif /* PROGRESS_H_ */
 #if defined(PROGRESS_IMPLEMENTATION) && !defined(_PROGRESS_IMPLEMENTED)
 #define _PROGRESS_IMPLEMENTED
 
-progress_bool_t progress_disable;
+p_bool_t progress_disable;
 
 #ifndef PROGRESS_PRINT_H
 #define PROGRESS_PRINT_H 0
 #include <stdio.h>
 #else
 #ifndef PRINT_H_
-/*
+/* Example:
 #include "print.h"
 #define PROGRESS_PRINT_H
 #define PROGRESS_IMPLEMENTATION
@@ -126,6 +128,15 @@ progress_bool_t progress_disable;
 
 /* End of documentation */
 
+#if (defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L) || \
+	defined(__cplusplus)
+#define P_TRUE true
+#define P_FALSE false
+#else
+#define P_TRUE 1
+#define P_FALSE 0
+#endif
+
 #ifdef _MSC_VER
 #define P_THREAD_LOCAL __declspec(thread)
 #define P_ALIGNAS(a) __declspec(align(a))
@@ -135,38 +146,53 @@ progress_bool_t progress_disable;
 #endif
 
 #ifdef _WIN32
+
+#ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
+#define PROGRESS_UNDEF_WIN32_LEAN_AND_MEAN
+#endif
 #include <windows.h>
 #include <process.h>
-typedef HANDLE p_thread_t;
-#define p_monitor_t unsigned __stdcall
-#define _P_CAST(x) (volatile __int64 *)(x)
-#define P_ADD(ptr, val) _InterlockedExchangeAdd64(_P_CAST(ptr), (val))
-#define P_LOAD(ptr) _InterlockedExchangeAdd64(_P_CAST(ptr), 0)
-#define P_STORE(ptr, val) _InterlockedExchange64(_P_CAST(ptr), (val))
-#define P_THREAD(t, f) t = (HANDLE)_beginthreadex(NULL, 0, f, NULL, 0, NULL)
+#ifdef PROGRESS_UNDEF_WIN32_LEAN_AND_MEAN
+#undef WIN32_LEAN_AND_MEAN
+#undef PROGRESS_UNDEF_WIN32_LEAN_AND_MEAN
+#endif
+
+#define P_THREAD_T HANDLE
+#define P_MONITOR_T unsigned __stdcall
+#define P_CAST(x) ((volatile __int64 *)(x))
+#define P_ADD(ptr, val) _InterlockedExchangeAdd64(P_CAST(ptr), (__int64)(val))
+#define P_LOAD(ptr) _InterlockedExchangeAdd64(P_CAST(ptr), 0)
+#define P_STORE(ptr, val) _InterlockedExchange64(P_CAST(ptr), (__int64)(val))
+#define P_CREATE(t, f) t = (HANDLE)_beginthreadex(NULL, 0, f, NULL, 0, NULL)
 #define P_JOIN(t)                         \
 	WaitForSingleObject(t, INFINITE); \
 	CloseHandle(t);
 #define P_SUCCESS 0
+
 static HANDLE p_wait_event;
 #define P_WAIT_INIT() (p_wait_event = CreateEvent(NULL, TRUE, FALSE, NULL))
 #define P_WAIT_DESTROY() CloseHandle(p_wait_event)
-#define P_WAIT_MS(ms) WaitForSingleObject(p_wait_event, (DWORD)ms)
+#define P_WAIT_MS(ms) WaitForSingleObject(p_wait_event, (DWORD)(ms))
 #define P_WAIT_SIGNAL() SetEvent(p_wait_event)
 #define P_WAIT_RESET() ResetEvent(p_wait_event)
 #define P_WAIT_TIME_INIT()
+
 #else
+
 #include <pthread.h>
 #include <time.h>
-typedef pthread_t p_thread_t;
-typedef void *p_monitor_t;
+
+#define P_THREAD_T pthread_t
+#define P_MONITOR_T void *
+#define P_CAST(x)
 #define P_ADD(ptr, val) __atomic_fetch_add((ptr), (val), __ATOMIC_RELAXED)
 #define P_LOAD(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
 #define P_STORE(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
-#define P_THREAD(t, f) pthread_create(&t, NULL, f, NULL)
-#define P_JOIN(t) pthread_join(t, NULL)
+#define P_CREATE(t, f) pthread_create(&(t), NULL, (f), NULL)
+#define P_JOIN(t) pthread_join((t), NULL)
 #define P_SUCCESS NULL
+
 static pthread_mutex_t p_mtx;
 static pthread_cond_t p_cv;
 #define P_WAIT_INIT() \
@@ -190,66 +216,78 @@ static pthread_cond_t p_cv;
 	pthread_mutex_unlock(&p_mtx)
 #define P_WAIT_RESET()
 #define P_WAIT_TIME_INIT() struct timespec ts;
+
 #endif
 
 #include <string.h>
 
-static P_THREAD_LOCAL size_t t_done;
-static P_THREAD_LOCAL size_t t_epoch;
-static size_t p_epoch;
+static P_THREAD_LOCAL p_count_t t_done;
+static P_THREAD_LOCAL p_count_t t_epoch;
+static p_count_t p_epoch;
 
-static P_ALIGNAS(64) size_t p_done;
-static p_thread_t p_monitor_thrd;
+static P_ALIGNAS(64) p_count_t p_done;
+static P_THREAD_T p_monitor_thrd;
 
 static int p_ms;
-static size_t p_total;
-static size_t t_limit;
+static p_count_t p_total;
+static p_count_t t_limit;
 static char p_message[PROGRESS_MESSAGE_SIZE];
 
-static P_ALIGNAS(64) volatile size_t p_running;
+static P_ALIGNAS(64) volatile p_count_t p_running;
 
-static p_monitor_t p_monitor(void *arg)
+static int p_percent(p_count_t done)
+{
+	long double percentage;
+	if (!p_total || !done)
+		return 0;
+	if (done >= p_total)
+		return 100;
+	percentage = ((long double)done * 100.0L) / (long double)p_total;
+	return (int)percentage;
+}
+
+static P_MONITOR_T p_monitor(void *arg)
 {
 	(void)arg;
 	P_WAIT_TIME_INIT()
 	progress_bar(0, p_message);
 	while (P_LOAD(&p_running)) {
-		progress_bar((int)(100 * P_LOAD(&p_done) / p_total), p_message);
+		progress_bar(p_percent(P_LOAD(&p_done)), p_message);
 		P_WAIT_MS(p_ms);
 	}
-	progress_bar(100, p_message);
+	progress_bar(p_percent(P_LOAD(&p_done)), p_message);
 	return P_SUCCESS;
 }
 
-progress_bool_t progress_start(size_t total, int thrs, int ms, const char *msg)
+p_bool_t progress_start(p_count_t total, int threads, int ms, const char *msg)
 {
 	if (progress_disable)
-		return 1;
-	if (P_LOAD(&p_running) || !msg || !total || thrs < 1 || ms < 1 ||
+		return P_TRUE;
+	if (P_LOAD(&p_running) || !msg || !total || threads < 1 || ms < 1 ||
 	    !P_WAIT_INIT())
-		return 0;
+		return P_FALSE;
 
 	strncpy(p_message, msg, sizeof(p_message));
 	p_ms = ms;
 	p_total = total;
-	t_limit = total / ((size_t)thrs * 100);
+	t_limit = total / ((p_count_t)threads * 100);
 	if (!t_limit)
 		t_limit = 1;
 
-	p_epoch++;
+	++p_epoch;
 	t_done = 0;
 	t_epoch = p_epoch;
 
 	P_WAIT_RESET();
 	P_STORE(&p_done, 0);
 	P_STORE(&p_running, 1);
-	P_THREAD(p_monitor_thrd, p_monitor);
+	P_CREATE(p_monitor_thrd, p_monitor);
 	if (p_monitor_thrd)
-		return 1;
+		return P_TRUE;
 
 	P_STORE(&p_running, 0);
 	P_WAIT_DESTROY();
-	return 0;
+	return P_FALSE;
 }
 
 static void progress_flush(void)
@@ -260,7 +298,7 @@ static void progress_flush(void)
 	}
 }
 
-void progress_add(size_t a)
+void progress_add(p_count_t a)
 {
 	if (progress_disable || !P_LOAD(&p_running))
 		return;
@@ -272,7 +310,7 @@ void progress_add(size_t a)
 		progress_flush();
 }
 
-void progress_end(progress_bool_t success)
+void progress_end(p_bool_t success)
 {
 	if (!progress_disable && P_LOAD(&p_running)) {
 		progress_flush();
@@ -284,6 +322,26 @@ void progress_end(progress_bool_t success)
 		P_WAIT_DESTROY();
 	}
 }
+
+#undef P_TRUE
+#undef P_FALSE
+#undef P_THREAD_LOCAL
+#undef P_ALIGNAS
+#undef P_THREAD_T
+#undef P_MONITOR_T
+#undef P_CAST
+#undef P_ADD
+#undef P_LOAD
+#undef P_STORE
+#undef P_CREATE
+#undef P_JOIN
+#undef P_SUCCESS
+#undef P_WAIT_INIT
+#undef P_WAIT_DESTROY
+#undef P_WAIT_MS
+#undef P_WAIT_SIGNAL
+#undef P_WAIT_RESET
+#undef P_WAIT_TIME_INIT
 
 #endif /* PROGRESS_IMPLEMENTATION */
 
