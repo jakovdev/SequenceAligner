@@ -152,7 +152,7 @@ typedef HANDLE p_thread_t;
 static HANDLE p_wait_event;
 #define P_WAIT_INIT() (p_wait_event = CreateEvent(NULL, TRUE, FALSE, NULL))
 #define P_WAIT_DESTROY() CloseHandle(p_wait_event)
-#define P_WAIT(ms) WaitForSingleObject(p_wait_event, (DWORD)ms)
+#define P_WAIT_MS(ms) WaitForSingleObject(p_wait_event, (DWORD)ms)
 #define P_WAIT_SIGNAL() SetEvent(p_wait_event)
 #define P_WAIT_RESET() ResetEvent(p_wait_event)
 #define P_WAIT_TIME_INIT()
@@ -174,7 +174,7 @@ static pthread_cond_t p_cv;
 #define P_WAIT_DESTROY()               \
 	pthread_mutex_destroy(&p_mtx); \
 	pthread_cond_destroy(&p_cv)
-#define P_WAIT(ms)                                          \
+#define P_WAIT_MS(ms)                                       \
 	clock_gettime(CLOCK_REALTIME, &ts);                 \
 	ts.tv_sec += (long)(ms) / 1000;                     \
 	ts.tv_nsec += ((long)(ms) % 1000) * 1000000L;       \
@@ -215,7 +215,7 @@ static p_monitor_t p_monitor(void *arg)
 	progress_bar(0, p_message);
 	while (P_LOAD(&p_running)) {
 		progress_bar((int)(100 * P_LOAD(&p_done) / p_total), p_message);
-		P_WAIT(p_ms);
+		P_WAIT_MS(p_ms);
 	}
 	progress_bar(100, p_message);
 	return P_SUCCESS;
