@@ -28,7 +28,7 @@ SequenceAligner is a command-line tool for performing all-vs-all (all-against-al
 - Predefined substitution matrices
 - GPU acceleration with CUDA
 - FASTA and DSV (.csv, .tsv, etc.) input formats
-- HDF5 output format with optional compression
+- HDF5 output format with ZLIB compression
 - Automatic disk-backed fallback for large similarity matrices
 
 </details>
@@ -167,7 +167,7 @@ Double click `seqalign.exe`, it should automatically open a terminal window with
 |--------|-------------|
 | `-l, --list-matrices` | List available substitution matrices |
 | `-f, --filter FLOAT` | Filter sequences with similarity above threshold [0.0-1.0] |
-| `-z, --compression N` | Compression level for HDF5 datasets [0-9] (default: 0, no compression) |
+| `-z, --compression N` | Compression level for HDF5 datasets [0-9]<br>Default: 1 |
 | `-B, --benchmark` | Enable timing of various steps |
 | `-T, --threads N` | Number of threads<br>Default: 0 (auto) |
 | `-C, --no-cuda` | Disable CUDA (if available) |
@@ -246,7 +246,7 @@ Below are example commands to run the program. Adjust as needed.
 - **Size Considerations**:
   - Similarity matrix size grows quadratically with sequence count (1000 sequences = 4MB, 50000 sequences = 10GB)
   - Large matrices above RAM limits use temporary disk-based storage, which means you will need to be able to store 2 of them (one temporary and one final)
-  - Compression (`-z [0-9]`) reduces the final HDF5 file size but not temporary disk or RAM usage during alignment. Levels above 5 are not recommended due to extreme compression times after alignment is complete.
+  - Compression (`-z [0-9]`) reduces the final HDF5 file size but not temporary disk or RAM usage during alignment. Levels above 1 are not recommended due to extreme compression times after alignment is complete for almost no return. Use 0 for faster small random reads of the HFD5 file if you plan to use it that way.
 - **Viewing Results**:
   - HDF5 files can be viewed with tools like [HDFView](https://www.hdfgroup.org/downloads/hdfview/) or [myHDF5](https://myhdf5.hdfgroup.org/)
   - Many programming languages have libraries to read HDF5 (Python: h5py, R: rhdf5)

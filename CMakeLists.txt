@@ -31,6 +31,7 @@ set(IS_MSYS2 FALSE)
 set(HDF5_TARGET hdf5::hdf5)
 if("$ENV{MSYSTEM}" STREQUAL "UCRT64")
   set(IS_MSYS2 TRUE)
+  set(ZLIB_USE_STATIC_LIBS ON)
   set(HDF5_USE_STATIC_LIBRARIES TRUE)
   set(HDF5_TARGET hdf5-static -static winpthread)
 elseif(MINGW)
@@ -43,6 +44,9 @@ elseif(MINGW)
   set(HDF5_DIR "${DLL_PREFIX}/cmake/hdf5")
   set(HDF5_TARGET hdf5-static -static winpthread)
 endif()
+
+find_package(ZLIB REQUIRED)
+target_link_libraries(seqalign PRIVATE ZLIB::ZLIB)
 
 find_package(HDF5 REQUIRED COMPONENTS C)
 
