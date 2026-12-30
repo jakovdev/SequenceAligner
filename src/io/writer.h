@@ -18,6 +18,6 @@ struct writer {
 		writer_register(&writer_##ID);                  \
 	}
 
-void writer_register(struct writer *writer);
+void writer_register(struct writer *);
 
 #endif /* IO_OUTPUT_H */

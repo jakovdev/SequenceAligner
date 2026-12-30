@@ -21,6 +21,11 @@ target_include_directories(
                    ${CMAKE_SOURCE_DIR}/src/third_party/clix)
 target_compile_options(seqalign PRIVATE -Wall -Wextra -march=${ARCH_LEVEL})
 
+find_library(MATH_LIBS m)
+if(MATH_LIBS)
+    target_link_libraries(seqalign PRIVATE ${MATH_LIBS})
+endif()
+
 set(IS_MINGW FALSE)
 set(IS_MSYS2 FALSE)
 set(HDF5_TARGET hdf5::hdf5)

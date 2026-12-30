@@ -1,6 +1,7 @@
 #include "util/benchmark.h"
 
 #include <args.h>
+#include <math.h>
 #include <print.h>
 
 #include "io/input.h"
@@ -36,7 +37,7 @@ static void bench_format_time(char *buf, double sec)
 	} else {
 		unsigned h = (unsigned)(sec / 3600.0);
 		unsigned min = (unsigned)(sec / 60.0) % 60;
-		double rem = sec - (double)(unsigned)(sec / 60.0) * 60.0;
+		double rem = fmod(sec, 60.0);
 		snprintf(buf, BUF_SIZE, "%uh %um %.3fs", h, min, rem);
 	}
 }
@@ -115,25 +116,34 @@ void bench_total_print(const struct input *input)
 			in_min = len;
 	}
 
-	u32 sum = in.meta[in.num - 1].off + in.meta[in.num - 1].len + 1;
-	float average_length = (float)sum / (float)in.num - 1.0f;
+	struct meta last = in.meta[in.num - 1];
+	u32 sum = last.off + last.len + 1 - in.num;
+	double avg = (double)sum / (double)in.num;
+	double variance = (double)sum_sq / (double)in.num - avg * avg;
+	double stddev = sqrt(max(variance, 0.0));
 	double alignments = (double)pair_count(in.num);
-	double dp_cells = ((double)sum * (double)sum - sum_sq) / 2.0;
+	double dp_cells = ((double)sum * sum - (double)sum_sq) / 2.0;
 	double aps = alignments / g_times.align;
 
 	char buf[BUF_SIZE];
 	psection("Performance Summary");
-	pinfo("Workload");
+	pinfo("Dataset Statistics");
 	pinfom("Sequence count: %u", in.num);
-	pinfom("Average sequence length: %.2f", average_length);
+	pinfom("Average sequence length: %.2f", avg);
+	bench_format_magnitude(buf, sum);
+	pinfom("Total sequence length: %s (%u)", buf, sum);
 	pinfom("Sequence length range: [%u, %u]", in_min, in.max);
+	pinfom("Sequence length stddev: %.2f", stddev);
+	pinfol("Sequence length CV: %.2f%%", stddev / avg * 100.0);
+	print("");
+	pinfo("Alignment Workload");
 	bench_format_magnitude(buf, alignments);
 	pinfom("Pairwise alignments: %s (%.0f)", buf, alignments);
 	bench_format_magnitude(buf, dp_cells);
 	pinfom("Logical DP cells: %s (%.0f)", buf, dp_cells);
-	pinfol("Average LDP cells per alignment: %.2f", dp_cells / alignments);
+	pinfol("Average DP cells per alignment: %.2f", dp_cells / alignments);
 	print("");
-	pinfo("Timing breakdown");
+	pinfo("Timing Breakdown");
 	bench_print_section("Input", g_times.input);
 	if (g_times.filter > 0.0)
 		bench_print_section("Filtering", g_times.filter);

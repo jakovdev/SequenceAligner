@@ -157,8 +157,9 @@ reader_success:
 		return false;
 	}
 
-	u32 sum = in->meta[in->num - 1].off + in->meta[in->num - 1].len + 1;
-	float average_length = (float)sum / (float)in->num - 1.0f;
+	struct meta last = in->meta[in->num - 1];
+	u32 sum = last.off + last.len + 1 - in->num;
+	float average_length = (float)sum / (float)in->num;
 	pinfo("Loaded %u sequences", in->num);
 	pinfol("Average sequence length: %.2f", average_length);
 	bench_input_print();
