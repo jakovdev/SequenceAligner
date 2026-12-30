@@ -655,7 +655,7 @@ ARGS_EXTERN(disable_cuda, benchmark);
 ARGUMENT(threads) = {
 	.opt = 'T',
 	.lopt = "threads",
-	.help = "Number of threads (0 = auto)",
+	.help = "Number of threads\n  Default: 0 (auto)",
 	.param = "N",
 	.param_req = ARG_PARAM_REQUIRED,
 	.dest = &THREAD_NUM,

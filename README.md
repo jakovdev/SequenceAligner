@@ -169,7 +169,7 @@ Double click `seqalign.exe`, it should automatically open a terminal window with
 | `-f, --filter FLOAT` | Filter sequences with similarity above threshold [0.0-1.0] |
 | `-z, --compression N` | Compression level for HDF5 datasets [0-9] (default: 0, no compression) |
 | `-B, --benchmark` | Enable timing of various steps |
-| `-T, --threads N` | Number of threads (default: 0, auto) |
+| `-T, --threads N` | Number of threads<br>Default: 0 (auto) |
 | `-C, --no-cuda` | Disable CUDA (if available) |
 | `-W, --no-write` | Disable writing to output file |
 | `-P, --no-progress` | Disable progress bars |
