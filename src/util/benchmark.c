@@ -51,8 +51,12 @@ static void bench_format_magnitude(char *buf, double num)
 		snprintf(buf, BUF_SIZE, "%.3f M", num / 100000.0);
 	} else if (num < 100000000000.0) {
 		snprintf(buf, BUF_SIZE, "%.3f B", num / 100000000.0);
-	} else {
+	} else if (num < 100000000000000.0) {
 		snprintf(buf, BUF_SIZE, "%.3f T", num / 100000000000.0);
+	} else if (num < (double)((size_t)1 << 53)) {
+		snprintf(buf, BUF_SIZE, "%.3f Q", num / 100000000000000.0);
+	} else {
+		snprintf(buf, BUF_SIZE, "%.3e", num);
 	}
 }
 

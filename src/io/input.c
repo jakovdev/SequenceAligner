@@ -115,8 +115,10 @@ bool input_load(struct input *in)
 
 	pverb("Copying %s into memory", name);
 	void *fend, *file = copy_file(path, &fend, CACHE_LINE);
-	if (!file || fend - file > UINT32_MAX)
+	if (!file || fend - file > UINT32_MAX) {
+		perr("Input file is corrupted or too large");
 		return false;
+	}
 
 	pverbm("Trying out readers for %s", name);
 	for (const struct reader *r = readers; r; r = r->next) {
@@ -139,6 +141,12 @@ reader_success:
 	in->seqs = file;
 	if (in->num < SEQ_N_MIN) {
 		perr("Not enough sequences: %u (min: %u)", in->num, SEQ_N_MIN);
+		input_free(in);
+		return false;
+	}
+
+	if (in->num > SEQ_N_MAX) {
+		perr("Too many sequences: %u (max: %u)", in->num, SEQ_N_MAX);
 		input_free(in);
 		return false;
 	}

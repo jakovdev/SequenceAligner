@@ -25,6 +25,7 @@ constexpr u32 LUT_SIZE = 1 << 7;
 constexpr s32 SCORE_MIN = INT32_MIN / 2;
 
 constexpr u32 SEQ_N_MIN = 2;
+constexpr u32 SEQ_N_MAX = 134217728; /* N * (N - 1) / 2 = 2^53 */
 constexpr u32 SEQ_LEN_MIN = 1;
 constexpr u32 SEQ_LEN_MAX = INT32_MAX - 1;
 
