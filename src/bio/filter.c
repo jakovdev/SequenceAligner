@@ -81,7 +81,7 @@ bool filter(struct input *in)
 	};
 	atomic_init(&t.cnt, 0);
 
-	progress_start(num - 1, THREAD_NUM, "Filtering sequences");
+	progress_start(num - 1, THREAD_NUM, 250, "Filtering sequences");
 	bench_filter_start();
 	parallelize(filter_worker, &t);
 	progress_end(true);

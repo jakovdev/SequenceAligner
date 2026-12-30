@@ -446,7 +446,7 @@ bool align_cuda(struct input in, struct output out)
 
 	bench_align_end();
 	pinfo("Performing %zu pairwise alignments", pairs);
-	progress_start(pairs, 1, "Aligning sequences");
+	progress_start(pairs, 1, 250, "Aligning sequences");
 	bench_align_start();
 
 	run.variant = best;
