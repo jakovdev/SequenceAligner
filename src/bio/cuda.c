@@ -184,7 +184,9 @@ static struct arg_callback cuda_init(void)
 	CALL(cuDeviceGet(&cu.device, 0));
 	CALL(cuCtxCreate(&cu.context, 0, cu.device));
 	static const unsigned char kernels[] = {
-#embed "../generated/kernels.fatbin"
+#ifdef CUDA_KERNELS
+#embed CUDA_KERNELS
+#endif
 	};
 	CALL(cuModuleLoadData(&cu.module, kernels));
 	usz constants_size = 0;

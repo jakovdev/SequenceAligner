@@ -36,20 +36,22 @@ if(NOT MINGW OR "$ENV{MSYSTEM}" STREQUAL "UCRT64")
   endif()
 endif()
 
-set(CUDA_KERNELS "${CMAKE_BINARY_DIR}/generated/kernels.fatbin")
-add_custom_target(
-  kernels
-  COMMAND
-    "${CMAKE_COMMAND}" "-DNVCC=${CUDA_NVCC}" "-DROOT=${CMAKE_SOURCE_DIR}"
-    "-DSRC=${CMAKE_SOURCE_DIR}/src/bio/kernels.cu"
-    "-DOUTPUT=${CMAKE_SOURCE_DIR}/src/generated/kernels.fatbin"
-    "-DCOPY=${CUDA_KERNELS}" -P
-    "${CMAKE_SOURCE_DIR}/script/BuildCudaKernels.cmake"
-  BYPRODUCTS "${CUDA_KERNELS}"
-  COMMENT "Building CUDA object generated/kernels.fatbin"
-  VERBATIM)
-add_dependencies(seqalign kernels)
-target_compile_definitions(seqalign PRIVATE "KERNELS_PATH=\"${CUDA_KERNELS}\"")
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  set(CUDA_KERNELS "${CMAKE_BINARY_DIR}/generated/kernels.fatbin")
+  add_custom_target(
+    kernels
+    COMMAND
+      "${CMAKE_COMMAND}" "-DNVCC=${CUDA_NVCC}" "-DROOT=${CMAKE_SOURCE_DIR}"
+      "-DSRC=${CMAKE_SOURCE_DIR}/src/bio/kernels.cu"
+      "-DOUTPUT=${CMAKE_SOURCE_DIR}/src/generated/kernels.fatbin"
+      "-DCOPY=${CUDA_KERNELS}" -P
+      "${CMAKE_SOURCE_DIR}/script/BuildCudaKernels.cmake"
+    BYPRODUCTS "${CUDA_KERNELS}"
+    COMMENT "Building CUDA object generated/kernels.fatbin"
+    VERBATIM)
+  add_dependencies(seqalign kernels)
+  target_compile_definitions(seqalign PRIVATE "CUDA_KERNELS=\"${CUDA_KERNELS}\"")
+endif()
 
 if(CMAKE_C_COMPILER_ID MATCHES "Clang")
   target_compile_options(seqalign PRIVATE -Wno-ignored-attributes -flto=thin)
