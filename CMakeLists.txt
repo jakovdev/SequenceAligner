@@ -1,7 +1,15 @@
 cmake_minimum_required(VERSION 3.30)
+
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+
+find_program(CLANG clang)
+if(NOT CLANG)
+    find_program(GCC gcc REQUIRED)
+    set(CMAKE_C_COMPILER "${GCC}" CACHE FILEPATH "" FORCE)
+endif()
+
 project(SequenceAligner C)
 
 option(ENABLE_AUTOFDO "Enable AutoFDO sample profiling" OFF)
