@@ -3,6 +3,8 @@
 
 #if defined(__SSE2__)
 #include <immintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+#include <arm_neon.h>
 #endif
 #include <string.h>
 
@@ -90,6 +92,8 @@ INLINE v8 simd_vmax08(v8 a, v8 b)
 	return (v8)_mm256_max_epu8((__m256i)a, (__m256i)b);
 #elif defined(__SSE2__)
 	return (v8)_mm_max_epu8((__m128i)a, (__m128i)b);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	return (v8)vmaxq_u8((uint8x16_t)a, (uint8x16_t)b);
 #else
 	v8 m = (v8)(a > b);
 	return (a & m) | (b & ~m);
@@ -104,6 +108,8 @@ INLINE v16 simd_vmax16(v16 a, v16 b)
 	return (v16)_mm256_max_epi16((__m256i)a, (__m256i)b);
 #elif defined(__SSE2__)
 	return (v16)_mm_max_epi16((__m128i)a, (__m128i)b);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	return (v16)vmaxq_s16((int16x8_t)a, (int16x8_t)b);
 #else
 	v16 m = a > b;
 	return (a & m) | (b & ~m);
@@ -118,6 +124,8 @@ INLINE v32 simd_vmax32(v32 a, v32 b)
 	return (v32)_mm256_max_epi32((__m256i)a, (__m256i)b);
 #elif defined(__SSE4_1__)
 	return (v32)_mm_max_epi32((__m128i)a, (__m128i)b);
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	return (v32)vmaxq_s32((int32x4_t)a, (int32x4_t)b);
 #else
 	v32 m = a > b;
 	return (a & m) | (b & ~m);
@@ -143,6 +151,8 @@ INLINE vec vadds08(vec a, vec b)
 						 (__m256i)b.r8) };
 #elif defined(__SSE2__)
 	return (vec){ .r8 = (v8)_mm_adds_epu8((__m128i)a.r8, (__m128i)b.r8) };
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	return (vec){ .r8 = (v8)vqaddq_u8((uint8x16_t)a.r8, (uint8x16_t)b.r8) };
 #else
 	v8 sum = a.r8 + b.r8;
 	return (vec){ .r8 = sum | (v8)(sum < a.r8) };
@@ -159,6 +169,8 @@ INLINE vec vsubs08(vec a, vec b)
 						 (__m256i)b.r8) };
 #elif defined(__SSE2__)
 	return (vec){ .r8 = (v8)_mm_subs_epu8((__m128i)a.r8, (__m128i)b.r8) };
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	return (vec){ .r8 = (v8)vqsubq_u8((uint8x16_t)a.r8, (uint8x16_t)b.r8) };
 #else
 	return (vec){ .r8 = simd_vmax08(a.r8, b.r8) - b.r8 };
 #endif
@@ -217,6 +229,17 @@ INLINE vec simd_lookup08(const u8 *row, vec code)
 	return (vec){ .r8 = (v8)_mm256_blendv_epi8(_mm256_shuffle_epi8(lo, c),
 						   _mm256_shuffle_epi8(hi, c),
 						   _mm256_slli_epi16(c, 3)) };
+#elif defined(__SSE4_1__)
+	__m128i c = (__m128i)code.r8;
+	const __m128i *t = (const __m128i *)row;
+	__m128i lo = _mm_load_si128(t);
+	__m128i hi = _mm_load_si128(t + 1);
+	return (vec){ .r8 = (v8)_mm_blendv_epi8(_mm_shuffle_epi8(lo, c),
+						_mm_shuffle_epi8(hi, c),
+						_mm_slli_epi16(c, 3)) };
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	uint8x16x2_t t = { { vld1q_u8(row), vld1q_u8(row + 16) } };
+	return (vec){ .r8 = (v8)vqtbl2q_u8(t, (uint8x16_t)code.r8) };
 #else
 	vec v;
 	for (u32 l = 0; l < LANES_08; l++)
@@ -246,6 +269,27 @@ INLINE vec simd_lookup16(const s16 *row, vec code)
 	__m256i hi = _mm256_blendv_epi8(PART(2), PART(3), b3);
 #undef PART
 	return (vec){ .r16 = (v16)_mm256_blendv_epi8(lo, hi, b4) };
+#elif defined(__SSE4_1__)
+	__m128i c = (__m128i)code.r16;
+	__m128i sel = _mm_add_epi16(
+		_mm_mullo_epi16(_mm_and_si128(c, _mm_set1_epi16(7)),
+				_mm_set1_epi16(0x0202)),
+		_mm_set1_epi16(0x0100));
+	__m128i b3 = _mm_srai_epi16(_mm_slli_epi16(c, 12), 15);
+	__m128i b4 = _mm_srai_epi16(_mm_slli_epi16(c, 11), 15);
+#define PART(i) \
+	_mm_shuffle_epi8(_mm_load_si128((const __m128i *)row + (i)), sel)
+	__m128i lo = _mm_blendv_epi8(PART(0), PART(1), b3);
+	__m128i hi = _mm_blendv_epi8(PART(2), PART(3), b3);
+#undef PART
+	return (vec){ .r16 = (v16)_mm_blendv_epi8(lo, hi, b4) };
+#elif defined(__aarch64__) && defined(__ARM_NEON)
+	const u8 *bytes = (const u8 *)row;
+	uint8x16x4_t t = { { vld1q_u8(bytes), vld1q_u8(bytes + 16),
+			     vld1q_u8(bytes + 32), vld1q_u8(bytes + 48) } };
+	uint16x8_t sel =
+		vmlaq_n_u16(vdupq_n_u16(0x0100), (uint16x8_t)code.r16, 0x0202);
+	return (vec){ .r16 = (v16)vqtbl4q_u8(t, (uint8x16_t)sel) };
 #else
 	vec v;
 	for (u32 l = 0; l < LANES_16; l++)
