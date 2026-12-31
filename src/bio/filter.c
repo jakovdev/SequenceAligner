@@ -13,7 +13,7 @@
 constexpr u32 WAIT_NONE = 0;
 constexpr u32 WAIT_CLOSED = UINT32_MAX;
 
-static float threshold;
+float threshold;
 
 enum : u8 { STATE_LOST = 1, STATE_KEPT = 2 };
 
@@ -111,11 +111,8 @@ begin:
 	goto begin;
 }
 
-bool filter(struct input *in)
+bool filter_cpu(struct input *in)
 {
-	if (threshold <= 0.0f)
-		return true;
-
 	u32 num = in->num;
 	progress_start(num - 1, THREAD_NUM, 250, "Filtering sequences");
 	bench_filter_start();

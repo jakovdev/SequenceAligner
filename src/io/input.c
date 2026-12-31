@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "bio/filter.h"
 #include "bio/method.h"
 #include "io/reader.h"
 #include "system/os.h"
@@ -16,7 +17,6 @@ constexpr usz INPUT_META_ICAP = 4 * KiB;
 
 static struct reader *readers, **readers_tail = &readers;
 static const char *INPUT_PATH;
-bool filter(struct input *);
 
 bool sequence_length_limit(u32 len)
 {

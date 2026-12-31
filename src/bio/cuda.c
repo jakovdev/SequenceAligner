@@ -6,6 +6,7 @@
 #include <stdlib.h>
 
 #include "bio/align.h"
+#include "bio/filter.h"
 #include "bio/kernels.cuh"
 #include "bio/method.h"
 #include "io/input.h"
@@ -25,6 +26,12 @@ constexpr usz probe_min_ratio = 200; /* TODO: Tune */
 constexpr double probe_at[] = { 0.71, 0.41, 0.91 }; /* TODO: Tune */
 constexpr u32 probe_rounds = sizeof(probe_at) / sizeof(*probe_at);
 constexpr float probe_margin = 1.1f; /* TODO: Tune */
+constexpr u32 filter_batch = 1 << 12; /* TODO: Tune */
+constexpr usz filter_launch_cells = (usz)1 << 32; /* TODO: Tune */
+constexpr usz filter_launch_min = 1 << 16;
+constexpr usz filter_launch_max = 1 << 24;
+
+enum { FILTER_SCAN, FILTER_BLOCK, FILTER_KERNELS };
 
 static const struct {
 	enum kernel_type type;
@@ -124,6 +131,9 @@ static struct gpu_nvidia {
 	CUfunction kernel[variant_n];
 	int grid[variant_n];
 	int block[variant_n];
+	CUfunction filter[FILTER_KERNELS];
+	int fgrid[FILTER_KERNELS];
+	int fblock[FILTER_KERNELS];
 	CUstream compute;
 	CUstream memory;
 	CUevent launch[2];
@@ -203,6 +213,15 @@ static struct arg_callback cuda_init(void)
 		CALL(cuModuleGetFunction(&cu.kernel[v], cu.module, name));
 		CALL(cuOccupancyMaxPotentialBlockSize(
 			&cu.grid[v], &cu.block[v], cu.kernel[v], NULL, 0, 0));
+	}
+	static const char *const filters[FILTER_KERNELS] = {
+		[FILTER_SCAN] = "kernel_filter_scan",
+		[FILTER_BLOCK] = "kernel_filter_block",
+	};
+	for (u32 k = 0; k < FILTER_KERNELS; k++) {
+		CALL(cuModuleGetFunction(&cu.filter[k], cu.module, filters[k]));
+		CALL(cuOccupancyMaxPotentialBlockSize(
+			&cu.fgrid[k], &cu.fblock[k], cu.filter[k], NULL, 0, 0));
 	}
 	CALL(cuStreamCreate(&cu.compute, CU_STREAM_DEFAULT));
 	CALL(cuStreamCreate(&cu.memory, CU_STREAM_DEFAULT));
@@ -511,6 +530,176 @@ cuda_error:
 cuda_error_disable:
 	cuda_disable = print_Yn("Would you like to switch to non-CUDA (CPU)?");
 	return cuda_disable ? align_cpu(in, out) : false;
+}
+
+static CUresult filter_launch(u32 k, usz count, void **args)
+{
+	usz block = cu.fblock[k];
+	usz grid = min((usz)cu.fgrid[k], (count + block - 1) / block);
+	CUresult err = cuLaunchKernel(cu.filter[k], grid, 1, 1, block, 1, 1, 0,
+				      cu.compute, args, NULL);
+	return err ? err : cuCtxSynchronize();
+}
+
+bool filter_cuda(struct input *in)
+{
+	u32 num = in->num;
+	progress_start(num, 1, 250, "Filtering sequences");
+	bench_filter_start();
+
+	bool success = false;
+	struct meta last = in->meta[num - 1];
+	usz bytes = (usz)last.off + last.len + 1;
+	usz launch_max = filter_launch_cells / max(bytes / num, 1);
+	launch_max = min(max(launch_max, filter_launch_min), filter_launch_max);
+
+	CUdeviceptr seqs = {}, meta = {}, kept = {};
+	CUdeviceptr ids = {}, hit = {}, bits = {};
+
+	constexpr u32 words_max = filter_batch / 32;
+	u32 *h_kept = malloc(byteof(h_kept, num));
+	u8 *h_lost = calloc(num, sizeof(*h_lost));
+	u32 *h_bits = malloc(byteof(h_bits, (usz)filter_batch * words_max));
+	u64 keys[filter_batch];
+	u32 h_ids[filter_batch];
+	u8 h_hit[filter_batch];
+	if (!h_kept || !h_lost || !h_bits) {
+		perr("Out of memory during sequence filtering");
+		goto cuda_error;
+	}
+
+	CALL(cuMemAlloc(&seqs, bytes + codes_padding));
+	CALL(cuMemAlloc(&meta, byteof(in->meta, num)));
+	CALL(cuMemAlloc(&kept, byteof(h_kept, num)));
+	CALL(cuMemAlloc(&ids, sizeof(h_ids)));
+	CALL(cuMemAlloc(&hit, sizeof(h_hit)));
+	CALL(cuMemAlloc(&bits, byteof(h_bits, (usz)filter_batch * words_max)));
+	CALL(cuMemcpyHtoD(seqs, in->seqs, bytes));
+	CALL(cuMemcpyHtoD(meta, in->meta, byteof(in->meta, num)));
+
+	u32 kept_n = 0;
+	for (u32 lo = 0, n; lo < num; lo += n) {
+		n = min(filter_batch, num - lo);
+		window_sort(in->meta, lo, n, keys);
+		for (u32 k = 0; k < n; k++)
+			h_ids[k] = (u32)keys[k];
+
+		u32 alive = n;
+		for (u32 base = 0, cols; alive && base < kept_n; base += cols) {
+			cols = min((usz)(kept_n - base),
+				   max(launch_max / alive, 1));
+			CUdeviceptr col_ids = kept + base * sizeof(*h_kept);
+			usz count = (usz)alive * cols;
+			void *args[] = { &seqs,	   &meta, &threshold, &ids,
+					 &col_ids, &hit,  &alive,     &count };
+
+			memset(h_hit, 0, alive);
+			CALL(cuMemcpyHtoD(ids, h_ids, byteof(h_ids, alive)));
+			CALL(cuMemcpyHtoD(hit, h_hit, alive));
+			CALL(filter_launch(FILTER_SCAN, count, args));
+			CALL(cuMemcpyDtoH(h_hit, hit, alive));
+
+			u32 left = 0;
+			for (u32 r = 0; r < alive; r++) {
+				if (h_hit[r])
+					h_lost[h_ids[r]] = 1;
+				else
+					h_ids[left++] = h_ids[r];
+			}
+			alive = left;
+		}
+
+		u32 m = 0;
+		for (u32 j = lo; j < lo + n; j++)
+			if (!h_lost[j])
+				h_ids[m++] = j;
+
+		u32 stride = (m + 31) / 32;
+		if (m) {
+			usz size = byteof(h_bits, (usz)m * stride);
+			memset(h_bits, 0, size);
+			CALL(cuMemcpyHtoD(ids, h_ids, byteof(h_ids, m)));
+			CALL(cuMemcpyHtoD(bits, h_bits, size));
+
+			usz total = pair_count(m);
+			for (usz start = 0; start < total;
+			     start += launch_max) {
+				usz count = min(launch_max, total - start);
+				void *args[] = { &seqs,	 &meta, &threshold,
+						 &ids,	 &bits, &stride,
+						 &start, &count };
+				CALL(filter_launch(FILTER_BLOCK, count, args));
+			}
+			CALL(cuMemcpyDtoH(h_bits, bits, size));
+		}
+
+		u32 taken[words_max] = {};
+		u32 kept_old = kept_n;
+		for (u32 s = 0; s < m; s++) {
+			u32 found = 0;
+			for (u32 w = 0; w < stride; w++)
+				found |= h_bits[(usz)s * stride + w] & taken[w];
+			if (found) {
+				h_lost[h_ids[s]] = 1;
+				continue;
+			}
+			taken[s / 32] |= 1u << (s % 32);
+			h_kept[kept_n++] = h_ids[s];
+		}
+
+		if (kept_n > kept_old)
+			CALL(cuMemcpyHtoD(kept + kept_old * sizeof(*h_kept),
+					  h_kept + kept_old,
+					  byteof(h_kept, kept_n - kept_old)));
+		progress_add(n);
+	}
+	success = true;
+cuda_error:
+	if (!success)
+		cuCtxSynchronize();
+	cuMemFree(bits);
+	cuMemFree(hit);
+	cuMemFree(ids);
+	cuMemFree(kept);
+	cuMemFree(meta);
+	cuMemFree(seqs);
+	free(h_bits);
+	free(h_kept);
+	bench_filter_end();
+	progress_end(success);
+	if (!success) {
+		free(h_lost);
+		cuda_disable =
+			print_Yn("Would you like to switch to non-CUDA (CPU)?");
+		return cuda_disable ? filter_cpu(in) : false;
+	}
+
+	bench_filter_start();
+	in->max = 0;
+	in->num = 0;
+	for (u32 read = 0, used = 0; read < num; read++) {
+		if (h_lost[read])
+			continue;
+
+		struct meta m = in->meta[read];
+		if (used != m.off)
+			memmove(in->seqs + used, in->seqs + m.off, m.len + 1);
+		m.off = used;
+		used += m.len + 1;
+		in->meta[in->num++] = m;
+		in->max = max(in->max, m.len);
+	}
+	free(h_lost);
+	bench_filter_end();
+
+	pinfo("Filtered out %u sequences", num - in->num);
+	if (in->num < SEQ_N_MIN) {
+		perr("Not enough sequences: %u (min: %u)", in->num, SEQ_N_MIN);
+		return false;
+	}
+
+	bench_filter_print();
+	return true;
 }
 
 static void print_cuda_enabled(void)

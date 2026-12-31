@@ -322,6 +322,32 @@ template <method M, kernel_type T, u32 W> d_static s32 d_pairwise(const pair &p)
 	return score;
 }
 
+d_static unsigned d_equal(unsigned a, unsigned b)
+{
+	unsigned x = a ^ b;
+	return ~(((x & 0x7F7F7F7Fu) + 0x7F7F7F7Fu) | x | 0x7F7F7F7Fu);
+}
+
+d_static bool d_similar(const u8 *seqs, const meta *meta, float thresh, u32 i,
+			u32 j)
+{
+	struct meta m1 = meta[i];
+	struct meta m2 = meta[j];
+	u32 ml = min(m1.len, m2.len);
+
+	letters s1(seqs + m1.off);
+	letters s2(seqs + m2.off);
+	u32 matches = 0;
+	u32 k = 0;
+	for (; k + TILE_ROWS <= ml; k += TILE_ROWS)
+		matches += __popc(d_equal(s1.next(), s2.next()));
+	if (k < ml) {
+		unsigned mask = (1u << (8 * (ml - k))) - 1;
+		matches += __popc(d_equal(s1.next(), s2.next()) & mask);
+	}
+	return static_cast<float>(matches) / static_cast<float>(ml) >= thresh;
+}
+
 template <method M, kernel_type T, u32 W>
 d_static void d_align(const kernel_args &a)
 {
@@ -383,6 +409,43 @@ d_static void d_align(const kernel_args &a)
 
 extern "C" {
 KERNEL_VARIANTS(KERNEL_METHODS)
+
+__global__ void kernel_filter_scan(const u8 *seqs, const struct meta *meta,
+				   float thresh, const u32 *rows,
+				   const u32 *cols, u8 *hit, u32 row_n,
+				   usz count)
+{
+	usz tid = static_cast<usz>(blockIdx.x) * blockDim.x + threadIdx.x;
+	usz threads = static_cast<usz>(gridDim.x) * blockDim.x;
+	for (usz n = tid; n < count; n += threads) {
+		u32 row = static_cast<u32>(n % row_n);
+		if (*static_cast<volatile u8 *>(hit + row))
+			continue;
+		if (d_similar(seqs, meta, thresh, rows[row], cols[n / row_n]))
+			hit[row] = 1;
+	}
+}
+
+__global__ void kernel_filter_block(const u8 *seqs, const struct meta *meta,
+				    float thresh, const u32 *ids, u32 *bits,
+				    u32 stride, usz start, usz count)
+{
+	usz tid = static_cast<usz>(blockIdx.x) * blockDim.x + threadIdx.x;
+	usz threads = static_cast<usz>(gridDim.x) * blockDim.x;
+	for (usz n = tid; n < count; n += threads) {
+		usz o = start + n;
+		u32 s = static_cast<u32>(
+			(1.f + sqrtf(1.f + 8.f * static_cast<float>(o))) * .5f);
+		while (pair_count(s) > o)
+			--s;
+		while (pair_count(s + 1) <= o)
+			++s;
+		u32 t = static_cast<u32>(o - pair_count(s));
+		if (d_similar(seqs, meta, thresh, ids[s], ids[t]))
+			atomicOr(bits + static_cast<usz>(s) * stride + t / 32,
+				 1u << (t % 32));
+	}
+}
 
 __global__ void kernel_profile(kernel_args args)
 {
