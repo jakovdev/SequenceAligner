@@ -21,11 +21,6 @@ target_include_directories(
                    ${CMAKE_SOURCE_DIR}/src/third_party/clix)
 target_compile_options(seqalign PRIVATE -Wall -Wextra -march=${ARCH_LEVEL})
 
-find_library(MATH_LIBS m)
-if(MATH_LIBS)
-  target_link_libraries(seqalign PRIVATE ${MATH_LIBS})
-endif()
-
 set(CUDA_NVCC "")
 if(NOT MINGW OR "$ENV{MSYSTEM}" STREQUAL "UCRT64")
   find_package(CUDAToolkit QUIET)

@@ -1,7 +1,6 @@
 #include "util/benchmark.h"
 
 #include <args.h>
-#include <math.h>
 #include <print.h>
 
 #include "io/input.h"
@@ -37,7 +36,7 @@ static void bench_format_time(char *buf, double sec)
 	} else {
 		unsigned h = (unsigned)(sec / 3600.0);
 		unsigned min = (unsigned)(sec / 60.0) % 60;
-		double rem = fmod(sec, 60.0);
+		double rem = sec - (double)(unsigned)(sec / 60.0) * 60.0;
 		snprintf(buf, BUF_SIZE, "%uh %um %.3fs", h, min, rem);
 	}
 }
@@ -120,7 +119,12 @@ void bench_total_print(const struct input *input)
 	u32 sum = last.off + last.len + 1 - in.num;
 	double avg = (double)sum / (double)in.num;
 	double variance = (double)sum_sq / (double)in.num - avg * avg;
-	double stddev = sqrt(max(variance, 0.0));
+	double stddev = max(variance, 0.0);
+#if defined(__x86_64__)
+	__asm__ volatile("sqrtsd %1, %0" : "=x"(stddev) : "x"(stddev));
+#elif defined(__aarch64__)
+	__asm__ volatile("fsqrt %d0, %d1" : "=w"(stddev) : "w"(stddev));
+#endif
 	double alignments = (double)pair_count(in.num);
 	double dp_cells = ((double)sum * sum - (double)sum_sq) / 2.0;
 	double aps = alignments / g_times.align;
