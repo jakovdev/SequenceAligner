@@ -12,13 +12,11 @@ typedef CRITICAL_SECTION pthread_mutex_t;
 #endif
 
 #include <args.h>
-#include <hdf5.h>
 #include <print.h>
 #include <progress.h>
 #include <stdatomic.h>
 #include <string.h>
 #include <strings.h>
-#include <zlib.h>
 
 #include "system/os.h"
 #include "util/benchmark.h" /* TEMP */
@@ -30,6 +28,177 @@ constexpr usz H5_SLAB_TARGET = 512 * MiB;
 constexpr usz TILE_J = 32;
 constexpr usz TILE_I = 64;
 unsigned COMPRESSION = 1;
+
+typedef int64_t hid_t;
+typedef int herr_t;
+typedef u64 hsize_t;
+
+#define H5I_INVALID_HID ((hid_t) - 1)
+#define H5P_DEFAULT ((hid_t)0)
+#define H5S_ALL ((hid_t)0)
+#define H5F_ACC_TRUNC 0x0002u
+#define H5T_VARIABLE SIZE_MAX
+
+constexpr int H5F_LIBVER_V110 = 2;
+constexpr int H5S_SELECT_SET = 0;
+constexpr int H5D_FILL_TIME_NEVER = 1;
+
+#define H5T_C_S1 (*H5T_C_S1_g)
+#define H5T_STD_I32LE (*H5T_STD_I32LE_g)
+#define H5T_NATIVE_INT32 (*H5T_NATIVE_INT32_g)
+#define H5P_FILE_ACCESS (*H5P_CLS_FILE_ACCESS_ID_g)
+#define H5P_DATASET_CREATE (*H5P_CLS_DATASET_CREATE_ID_g)
+
+#define HDF5_GLOBALS(X)             \
+	X(H5T_C_S1_g)               \
+	X(H5T_STD_I32LE_g)          \
+	X(H5T_NATIVE_INT32_g)       \
+	X(H5P_CLS_FILE_ACCESS_ID_g) \
+	X(H5P_CLS_DATASET_CREATE_ID_g)
+
+#define HDF5_FUNCS(X)                                                          \
+	X(herr_t, H5open, (void))                                              \
+	X(herr_t, H5get_libversion, (unsigned *, unsigned *, unsigned *))      \
+	X(hid_t, H5Pcreate, (hid_t))                                           \
+	X(herr_t, H5Pclose, (hid_t))                                           \
+	X(herr_t, H5Pset_libver_bounds, (hid_t, int, int))                     \
+	X(herr_t, H5Pset_alignment, (hid_t, hsize_t, hsize_t))                 \
+	X(herr_t, H5Pset_fill_time, (hid_t, int))                              \
+	X(herr_t, H5Pset_chunk, (hid_t, int, const hsize_t *))                 \
+	X(herr_t, H5Pset_shuffle, (hid_t))                                     \
+	X(herr_t, H5Pset_deflate, (hid_t, unsigned))                           \
+	X(hid_t, H5Fcreate, (const char *, unsigned, hid_t, hid_t))            \
+	X(herr_t, H5Fclose, (hid_t))                                           \
+	X(hid_t, H5Tcopy, (hid_t))                                             \
+	X(herr_t, H5Tset_size, (hid_t, size_t))                                \
+	X(herr_t, H5Tclose, (hid_t))                                           \
+	X(hid_t, H5Screate_simple, (int, const hsize_t *, const hsize_t *))    \
+	X(herr_t, H5Sselect_hyperslab,                                         \
+	  (hid_t, int, const hsize_t *, const hsize_t *, const hsize_t *,      \
+	   const hsize_t *))                                                   \
+	X(herr_t, H5Sclose, (hid_t))                                           \
+	X(hid_t, H5Dcreate2,                                                   \
+	  (hid_t, const char *, hid_t, hid_t, hid_t, hid_t, hid_t))            \
+	X(hid_t, H5Dget_space, (hid_t))                                        \
+	X(herr_t, H5Dwrite, (hid_t, hid_t, hid_t, hid_t, hid_t, const void *)) \
+	X(herr_t, H5Dwrite_chunk,                                              \
+	  (hid_t, hid_t, u32, const hsize_t *, size_t, const void *))          \
+	X(herr_t, H5Dclose, (hid_t))
+
+typedef struct {
+	const u8 *next_in;
+	unsigned avail_in;
+	unsigned long total_in;
+	u8 *next_out;
+	unsigned avail_out;
+	unsigned long total_out;
+	const char *msg;
+	void *state;
+	void *(*zalloc)(void *, unsigned, unsigned);
+	void (*zfree)(void *, void *);
+	void *opaque;
+	int data_type;
+	unsigned long adler;
+	unsigned long reserved;
+} z_stream;
+
+constexpr int Z_OK = 0;
+constexpr int Z_STREAM_END = 1;
+constexpr int Z_FINISH = 4;
+constexpr int Z_DEFAULT_STRATEGY = 0;
+constexpr int Z_RLE = 3;
+constexpr int Z_DEFLATED = 8;
+constexpr int MAX_WBITS = 15;
+
+#define deflateInit2(strm, level, method, bits, mem, strategy)                 \
+	deflateInit2_(strm, level, method, bits, mem, strategy, zlibVersion(), \
+		      (int)sizeof(z_stream))
+
+#define ZLIB_FUNCS(X)                                               \
+	X(const char *, zlibVersion, (void))                        \
+	X(unsigned long, compressBound, (unsigned long))            \
+	X(int, deflateInit2_,                                       \
+	  (z_stream *, int, int, int, int, int, const char *, int)) \
+	X(int, deflate, (z_stream *, int))                          \
+	X(int, deflateEnd, (z_stream *))
+
+#define X(ret, name, args) static ret(*name) args;
+HDF5_FUNCS(X)
+ZLIB_FUNCS(X)
+#undef X
+#define X(name) static hid_t *name;
+HDF5_GLOBALS(X)
+#undef X
+
+static const char *const HDF5_NAMES[] = {
+#ifdef _WIN32
+	"hdf5.dll", "libhdf5-320.dll", "libhdf5-310.dll", "libhdf5.dll",
+#else
+	"libhdf5.so.320", "libhdf5_serial.so.320",
+	"libhdf5.so.310", "libhdf5_serial.so.310",
+	"libhdf5.so.200", "libhdf5_serial.so.200",
+	"libhdf5.so.103", "libhdf5_serial.so.103",
+	"libhdf5.so",	  "libhdf5_serial.so",
+#endif
+	nullptr,
+};
+
+static const char *const ZLIB_NAMES[] = {
+#ifdef _WIN32
+	"zlib1.dll", "libz.dll", "zlib.dll", "z.dll",
+#else
+	"libz.so.1",
+	"libz.so",
+#endif
+	nullptr,
+};
+
+static void *dll_open_from_list(const char *const *names)
+{
+	for (; *names; names++) {
+		void *dll = dll_open(*names);
+		if (dll)
+			return dll;
+	}
+	return nullptr;
+}
+
+static const char *zlib_load(void)
+{
+	void *dll = dll_open_from_list(ZLIB_NAMES);
+	if (!dll)
+		return "Could not find the zlib shared library (or use -z 0)";
+
+	bool loaded = true;
+#define X(ret, name, args) loaded &= !!(name = dll_sym(dll, #name));
+	ZLIB_FUNCS(X)
+#undef X
+	return loaded ? nullptr : "The zlib library is missing symbols";
+}
+
+static const char *hdf5_load(void)
+{
+	void *dll = dll_open_from_list(HDF5_NAMES);
+	if (!dll)
+		return "Could not find the HDF5 shared library, please install it";
+
+	bool loaded = true;
+#define X(ret, name, args) loaded &= !!(name = dll_sym(dll, #name));
+	HDF5_FUNCS(X)
+#undef X
+#define X(name) loaded &= !!(name = dll_sym(dll, #name));
+	HDF5_GLOBALS(X)
+#undef X
+	if (!loaded)
+		return "The HDF5 library is missing symbols, 1.10.3+ is required";
+
+	unsigned major = 0, minor = 0, release = 0;
+	if (H5get_libversion(&major, &minor, &release) < 0 || H5open() < 0)
+		return "Failed to initialize the HDF5 library";
+
+	/* pverb("Loaded HDF5 %u.%u.%u", major, minor, release); */
+	return nullptr;
+}
 
 static bool hdf5_ext(const char *path)
 {
@@ -282,7 +451,7 @@ static enum writer_result write_hdf5(struct output out, struct input in,
 	const char **sd = nullptr;
 
 	hid_t fapl = H5Pcreate(H5P_FILE_ACCESS);
-	H5Pset_libver_bounds(fapl, H5F_LIBVER_LATEST, H5F_LIBVER_LATEST);
+	H5Pset_libver_bounds(fapl, H5F_LIBVER_V110, H5F_LIBVER_V110);
 	H5Pset_alignment(fapl, H5_MAX_CHUNK_SIZE, H5_MAX_CHUNK_SIZE);
 	f[floc] = H5Fcreate(path, H5F_ACC_TRUNC, H5P_DEFAULT, fapl);
 	H5Pclose(fapl);
@@ -377,6 +546,18 @@ ARG_PARSE_UL(parse_compression, 10, unsigned, (unsigned), val <= 9,
 
 ARGS_EXTERN(filter_threshold, output_path, disable_write);
 
+static struct arg_callback validate_compression(void)
+{
+	if (*disable_write.set || !*output_path.set)
+		return ARG_VALID();
+
+	const char *error = hdf5_load();
+	if (!error && COMPRESSION)
+		error = zlib_load();
+
+	return error ? ARG_INVALID(error) : ARG_VALID();
+}
+
 static void print_compression(void)
 {
 	if (!*disable_write.set)
@@ -391,17 +572,9 @@ ARGUMENT(compression) = {
 	.param_req = ARG_PARAM_REQUIRED,
 	.dest = &COMPRESSION,
 	.parse_callback = parse_compression,
+	.validate_callback = validate_compression,
 	.action_callback = print_compression,
 	.action_order = ARG_ORDER_AFTER(&filter_threshold),
 	.help_order = ARG_ORDER_AFTER(&filter_threshold),
 	ARG_DEPENDS(&output_path),
 };
-
-#ifdef MINGW_LIBSZ
-int SZ_BufftoBuffCompress(void *, usz *, const void *, usz, void *);
-int SZ_BufftoBuffDecompress(void *, usz *, const void *, usz, void *);
-int SZ_encoder_enabled(void);
-void *__imp_SZ_BufftoBuffCompress = (void *)SZ_BufftoBuffCompress;
-void *__imp_SZ_BufftoBuffDecompress = (void *)SZ_BufftoBuffDecompress;
-void *__imp_SZ_encoder_enabled = (void *)SZ_encoder_enabled;
-#endif

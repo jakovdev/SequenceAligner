@@ -112,10 +112,12 @@ static struct arg_callback validate_output_path(void)
 		if (!print_yN("Do you want to DELETE it?"))
 			return ARG_INVALID(
 				"Output file exists and will not be overwritten");
+		/* TODO: Re-enable for formats that can't overwrite files
 		if (remove(OUTPUT_PATH) != 0)
 			return ARG_INVALID(
 				"Failed to delete existing output file");
 		pinfo("Deleted existing output file");
+		*/
 	}
 
 	if (!path_directories_create(OUTPUT_PATH))
