@@ -80,7 +80,7 @@ You will find the executable inside the `release` folder once you uncompress it.
 ### Dependencies
 - [MSYS2](https://www.msys2.org/)
   - Use default install location (`C:\msys64`). If you changed it, adjust the paths in the build instructions accordingly.
-- [CUDA Toolkit (for kernel rebuilding during development, otherwise optional)](https://developer.nvidia.com/cuda-downloads)
+- [CUDA Toolkit (optional, only for kernel rebuilding during development)](https://developer.nvidia.com/cuda-downloads)
   - CUDA
     - Development
       - Compiler
@@ -92,15 +92,15 @@ You will find the executable inside the `release` folder once you uncompress it.
       - Libraries
         - [x] `CCCL`
         - [x] `CUDART`
-- [Visual Studio Build Tools (for kernel rebuilding during development, otherwise optional)](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2026)
+- [Visual Studio Build Tools (optional, only for kernel rebuilding during development)](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2026)
   - Individual components
     - [x] `MSVC Build Tools for x64/x86 (Latest)`
     - [x] `Windows Universal CRT SDK`
 
 1. Download the project files using the green "Code" button on GitHub and select "Download ZIP". Extract the ZIP file to a folder of your choice. Take note of its location.
 
-2. Open `x64 Native Tools Command Prompt for VS 2026` if building with CUDA
-  - Open `Terminal`/`Powershell` if building without CUDA
+2. Open `Terminal`/`Powershell`
+    - Open `x64 Native Tools Command Prompt for VS 2026` if rebuilding CUDA Kernels
 
 3. Navigate to the folder you downloaded the project using:
 
@@ -124,7 +124,7 @@ pacman -Syu
 # If you have a new installation and nothing happens then you are already up-to-date.
 
 # Install build tools and HDF5
-pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5
+pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5 mingw-w64-ucrt-x86_64-zlib
 ```
 
 6. Build the project using:
