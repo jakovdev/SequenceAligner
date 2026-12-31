@@ -32,7 +32,7 @@ target_compile_options(seqalign PRIVATE -Wall -Wextra -march=${ARCH_LEVEL})
 if(NOT WIN32)
   set(THREADS_PREFER_PTHREAD_FLAG TRUE)
   find_package(Threads REQUIRED QUIET)
-  target_link_libraries(seqalign PRIVATE Threads::Threads)
+  target_link_libraries(seqalign PRIVATE Threads::Threads ${CMAKE_DL_LIBS} rt)
 endif()
 
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")

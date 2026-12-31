@@ -38,10 +38,17 @@ SequenceAligner is a command-line tool for performing all-vs-all (all-against-al
 ### System Requirements
 
 #### CPU Version
+- HDF5 library and ZLIB installed as shared libraries / DLLs in PATH
 - Any x86-64 (x64, AMD64, Intel 64 or "64-bit") processor and Operating System (Linux or Windows)
 - See: https://en.wikipedia.org/wiki/X86-64#Microarchitecture_levels to find which architecture your CPU supports
   - If building from source it will automatically build for your specific processor
 - Disk space for output files and enough RAM for results (varies with dataset size, see [File Formats](#file-formats))
+
+##### Linux Dependencies
+- glibc 2.38+
+
+##### Windows Dependencies
+- Universal C Runtime installed (pre-installed on Windows 10 and 11)
 
 #### CUDA Version
 - Same as CPU version, plus:
@@ -59,10 +66,9 @@ SequenceAligner is a command-line tool for performing all-vs-all (all-against-al
 <details>
 <summary><strong>Linux</strong></summary>
 
-### Dependencies
-- Clang or GCC, CMake, Ninja
-- HDF5 library (development files)
-- CUDA toolkit (for kernel rebuilding during development, otherwise optional)
+### Build Dependencies
+- Clang 19+ or GCC 13+, CMake and Ninja
+- CUDA toolkit (optional, only for kernel rebuilding during development)
 
 ### Building
 
@@ -77,7 +83,7 @@ You will find the executable inside the `release` folder once you uncompress it.
 <details>
 <summary><strong>Windows</strong></summary>
 
-### Dependencies
+### Build Dependencies
 - [MSYS2](https://www.msys2.org/)
   - Use default install location (`C:\msys64`). If you changed it, adjust the paths in the build instructions accordingly.
 - [CUDA Toolkit (optional, only for kernel rebuilding during development)](https://developer.nvidia.com/cuda-downloads)
@@ -123,8 +129,8 @@ pacman -Syu
 # This usually happens if you have an older installation.
 # If you have a new installation and nothing happens then you are already up-to-date.
 
-# Install build tools and HDF5
-pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5 mingw-w64-ucrt-x86_64-zlib
+# Install build tools
+pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
 ```
 
 6. Build the project using:

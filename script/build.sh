@@ -28,7 +28,7 @@ elif [ "$MSYSTEM" == "UCRT64" ]; then
         echo "Please install the following packages:"
         echo ""
         echo "pacman -Syu"
-        echo "pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5 mingw-w64-ucrt-x86_64-zlib"
+        echo "pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja"
         exit 1
     fi
     COMPILER_ARGS=(-DCMAKE_C_COMPILER=clang)
