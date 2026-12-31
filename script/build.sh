@@ -22,15 +22,16 @@ if [[ "$OSTYPE" == "linux-gnu"* ]]; then
         fi
     done
 elif [ "$MSYSTEM" == "UCRT64" ]; then
-    if ! command -v gcc &> /dev/null; then
+    if ! command -v clang &> /dev/null; then
         echo ""
-        echo "GCC not detected. Will not build anything."
+        echo "Clang not detected. Will not build anything."
         echo "Please install the following packages:"
         echo ""
         echo "pacman -Syu"
-        echo "pacman -S --needed mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-tools mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5"
+        echo "pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-hdf5 mingw-w64-ucrt-x86_64-zlib"
         exit 1
     fi
+    COMPILER_ARGS=(-DCMAKE_C_COMPILER=clang)
 else
     echo "Unknown platform: $OSTYPE"
     exit 1
