@@ -21,17 +21,15 @@ target_include_directories(
                    ${CMAKE_SOURCE_DIR}/src/third_party/clix)
 target_compile_options(seqalign PRIVATE -Wall -Wextra -march=${ARCH_LEVEL})
 
-set(CUDA_NVCC "")
-if(NOT MINGW OR "$ENV{MSYSTEM}" STREQUAL "UCRT64")
-  find_package(CUDAToolkit QUIET)
-  if(CUDAToolkit_FOUND)
-    set(CUDA_NVCC "${CUDAToolkit_NVCC_EXECUTABLE}")
-  else()
-    message(STATUS "CUDA Toolkit not found, using cached kernels")
-  endif()
-endif()
-
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_program(
+    CUDA_NVCC
+    NAMES nvcc nvcc.exe
+    HINTS "$ENV{CUDA_PATH}" "$ENV{CUDA_HOME}"
+    PATH_SUFFIXES bin)
+  if(NOT CUDA_NVCC)
+    message(STATUS "CUDA nvcc not found, using cached kernels")
+  endif()
   set(CUDA_KERNELS "${CMAKE_BINARY_DIR}/generated/kernels.fatbin")
   add_custom_target(
     kernels
