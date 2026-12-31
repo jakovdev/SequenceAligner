@@ -53,7 +53,7 @@ struct acc {
 	vecu even, odd;
 };
 
-static void range_sub(s32 *lo, s32 *hi)
+INLINE void range_sub(s32 *lo, s32 *hi)
 {
 	*lo = *hi = SUB[0][0];
 	for (u32 a = 0; a < SUB_DIM; a++) {
@@ -64,7 +64,7 @@ static void range_sub(s32 *lo, s32 *hi)
 	}
 }
 
-static s32 bias_local(void)
+INLINE s32 bias_local(void)
 {
 	s32 lo, hi;
 	range_sub(&lo, &hi);
@@ -130,7 +130,7 @@ INLINE vec match_add(enum width W, vec d, vec s, vec bias)
 	return vsubs08(vadds08(d, s), bias);
 }
 
-INLINE struct region region(void *m, u32 max_len)
+INLINE struct region region(void *restrict m, u32 max_len)
 {
 	struct cell *edge = (struct cell *)(m + TABLE_BYTES);
 	return (struct region){
@@ -151,7 +151,7 @@ static usz dp_region_local(u32 max_len)
 	return 2 * dp_region(max_len);
 }
 
-INLINE void dp_init(struct rules R, enum width W, void *table)
+INLINE void dp_init(struct rules R, enum width W, void *restrict table)
 {
 	s32 bias, pad;
 	if (W == W08) {
@@ -417,7 +417,8 @@ INLINE void dp_scores(struct rules R, enum width W, const struct batch *b,
 }
 
 INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
-		     const struct view *v, u32 j, void *m, u64 over, s32 *score)
+		     const struct view *v, u32 j, void *restrict m, u64 over,
+		     s32 *score)
 {
 	u64 chunk = ((u64)1 << vlanes(W)) - 1;
 	struct region r = region(m, b->in->max);
@@ -437,11 +438,11 @@ INLINE void dp_rerun(struct rules R, enum width W, const struct batch *b,
 	}
 }
 
-[[gnu::noinline, gnu::cold]]
-static void dp_overflow(struct rules R, const struct batch *b,
-			const struct view *v, u32 j, void *m, u64 over,
-			s32 *score)
+[[gnu::cold]]
+static void dp_overflow(const struct batch *b, const struct view *v, u32 j,
+			void *restrict m, u64 over, s32 *score)
 {
+	constexpr struct rules R = { .gap = AFFINE, .local = true };
 	if (rules_w16(R, min(b->in->meta[j].len, v->len_max)))
 		dp_rerun(R, W16, b, v, j, m, over, score);
 	else
@@ -449,7 +450,7 @@ static void dp_overflow(struct rules R, const struct batch *b,
 }
 
 INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
-		   const struct group *g, void *m)
+		   const struct group *g, void *restrict m)
 {
 	struct region r = region(m, b->in->max);
 	const struct view v = {
@@ -476,9 +477,8 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 			for (u32 l = 0; l < v.count; l++)
 				over |= (u64)(score[l] >= lim) << l;
 			if (over)
-				dp_overflow(R, b, &v, j,
-					    m + dp_region(b->in->max), over,
-					    score);
+				dp_overflow(b, &v, j, m + dp_region(b->in->max),
+					    over, score);
 		}
 
 		if (!b->matrix)
@@ -490,31 +490,30 @@ INLINE void dp_run(struct rules R, enum width W, const struct batch *b,
 	}
 }
 
-#define DP_KERNEL(ID, W, GAP, LOCAL)                                          \
-	static void ID##W##_init(void *m)                                     \
+#define DP_KERNEL(ID, W)                                                      \
+	static void ID##W##_init(void *restrict m)                            \
 	{                                                                     \
-		dp_init((struct rules){ GAP, LOCAL }, W, m);                  \
+		dp_init(ID##R, W, m);                                         \
 	}                                                                     \
-	[[gnu::hot]]                                                          \
 	static void ID##W##_run(const struct batch *b, const struct group *g, \
-				void *m)                                      \
+				void *restrict m)                             \
 	{                                                                     \
-		dp_run((struct rules){ GAP, LOCAL }, W, b, g, m);             \
+		dp_run(ID##R, W, b, g, m);                                    \
 	}
 
 #define KERNEL(ID, W) \
 	*lanes = vlanes(W), ((struct kernel){ ID##W##_init, ID##W##_run })
 
 #define DP_ALIGNER(ID, NAME, GAP, LOCAL, VALIDATE)                           \
-	DP_KERNEL(ID, W32, GAP, LOCAL)                                       \
-	DP_KERNEL(ID, W16, GAP, LOCAL)                                       \
-	DP_KERNEL(ID, W08, GAP, LOCAL)                                       \
+	constexpr struct rules ID##R = { .gap = GAP, .local = LOCAL };       \
+	DP_KERNEL(ID, W32)                                                   \
+	DP_KERNEL(ID, W16)                                                   \
+	DP_KERNEL(ID, W08)                                                   \
 	static struct kernel ID##_kernel(u32 max_len, usz *lanes)            \
 	{                                                                    \
-		struct rules R = { GAP, LOCAL };                             \
-		if (rules_w08(R, max_len))                                   \
+		if (rules_w08(ID##R, max_len))                               \
 			return KERNEL(ID, W08);                              \
-		if (rules_w16(R, max_len))                                   \
+		if (rules_w16(ID##R, max_len))                               \
 			return KERNEL(ID, W16);                              \
 		return KERNEL(ID, W32);                                      \
 	}                                                                    \

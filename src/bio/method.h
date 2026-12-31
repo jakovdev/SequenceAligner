@@ -30,8 +30,8 @@ struct batch {
 };
 
 struct kernel {
-	void (*init)(void *memory);
-	void (*run)(const struct batch *, const struct group *, void *memory);
+	void (*init)(void *restrict memory);
+	void (*run)(const struct batch *, const struct group *, void *restrict);
 };
 
 enum gap_model { LINEAR, AFFINE };
