@@ -388,10 +388,10 @@ static struct {
     .ansi_carriage_return = "\r",
 };
 
-static bool print_force;
-static bool print_verbose;
-static bool print_quiet;
-static bool print_nodetail;
+bool print_force;
+bool print_verbose;
+bool print_quiet;
+bool print_nodetail;
 
 static bool in_section;
 static bool content_printed;
@@ -733,7 +733,7 @@ skip_fmt:
 	simple = print_nodetail || (print_quiet && p.map[type].required);
 	const size_t available = p.width - 3 - (!PICO(type) ? 0 : 2);
 	size_t p_buflen = min((size_t)p_bufsiz, sizeof(p_buf) - 1);
-	if (p_buflen > available) { /* Overflow, no box/icon/color then */
+	if (!simple && p_buflen > available) { /* Overflow, no details then */
 		oflush();
 		pdev("Print string too long, doing a simple print");
 		simple = true;
@@ -937,7 +937,7 @@ enum p_return progress_bar(int percent, const char *P_RESTRICT fmt, ...)
 	size_t p_buflen = min((size_t)p_bufsiz, sizeof(p_buf) - 1);
 	const int digits = p_percent < 10 ? 1 : (p_percent < 100 ? 2 : 3);
 	const size_t meta_width = (size_t)digits + 2 + 1 + 1 + 1;
-	if (p_buflen + meta_width + 1 > available) {
+	if (!simple && p_buflen + meta_width + 1 > available) {
 		pdev("Progress bar string too long, doing a simple print");
 		simple = true;
 	}
@@ -1071,7 +1071,7 @@ enum p_return input(P_INPUT in, const char *P_RESTRICT fmt, ...)
 	bool simple = print_nodetail;
 	const size_t available = p.width - 3 - (!PICO(type) ? 0 : 2);
 	size_t p_buflen = min((size_t)p_bufsiz, sizeof(p_buf) - 1);
-	if (p_buflen > available) {
+	if (!simple && p_buflen > available) {
 		oflush();
 		pdev("Input string too long, doing a simple print");
 		simple = true;

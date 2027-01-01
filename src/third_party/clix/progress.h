@@ -164,7 +164,8 @@ p_bool_t progress_disable;
 #define P_ADD(ptr, val) _InterlockedExchangeAdd64(P_CAST(ptr), (__int64)(val))
 #define P_LOAD(ptr) _InterlockedExchangeAdd64(P_CAST(ptr), 0)
 #define P_STORE(ptr, val) _InterlockedExchange64(P_CAST(ptr), (__int64)(val))
-#define P_CREATE(t, f) t = (HANDLE)_beginthreadex(NULL, 0, f, NULL, 0, NULL)
+#define P_CREATE(t, f) \
+	(((t) = (HANDLE)_beginthreadex(NULL, 0, f, NULL, 0, NULL)) != NULL)
 #define P_JOIN(t)                         \
 	WaitForSingleObject(t, INFINITE); \
 	CloseHandle(t);
@@ -189,7 +190,7 @@ static HANDLE p_wait_event;
 #define P_ADD(ptr, val) __atomic_fetch_add((ptr), (val), __ATOMIC_RELAXED)
 #define P_LOAD(ptr) __atomic_load_n((ptr), __ATOMIC_ACQUIRE)
 #define P_STORE(ptr, val) __atomic_store_n((ptr), (val), __ATOMIC_RELEASE)
-#define P_CREATE(t, f) pthread_create(&(t), NULL, (f), NULL)
+#define P_CREATE(t, f) (pthread_create(&(t), NULL, (f), NULL) == 0)
 #define P_JOIN(t) pthread_join((t), NULL)
 #define P_SUCCESS NULL
 
@@ -267,7 +268,7 @@ p_bool_t progress_start(p_count_t total, int threads, int ms, const char *msg)
 	    !P_WAIT_INIT())
 		return P_FALSE;
 
-	strncpy(p_message, msg, sizeof(p_message));
+	snprintf(p_message, sizeof(p_message), "%s", msg);
 	p_ms = ms;
 	p_total = total;
 	t_limit = total / ((p_count_t)threads * 100);
@@ -281,8 +282,7 @@ p_bool_t progress_start(p_count_t total, int threads, int ms, const char *msg)
 	P_WAIT_RESET();
 	P_STORE(&p_done, 0);
 	P_STORE(&p_running, 1);
-	P_CREATE(p_monitor_thrd, p_monitor);
-	if (p_monitor_thrd)
+	if (P_CREATE(p_monitor_thrd, p_monitor))
 		return P_TRUE;
 
 	P_STORE(&p_running, 0);

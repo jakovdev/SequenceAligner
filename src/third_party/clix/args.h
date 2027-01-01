@@ -1032,11 +1032,11 @@ bool args_parse(int argc, char *argv[])
 		if (strcmp(arg, "--") == 0)
 			break;
 
-		if (arg[0] != '-')
+		if (arg[0] != '-' || arg[1] == '\0') {
+			args_pe("Unexpected argument: %s\n", arg);
+			success = false;
 			continue;
-
-		if (arg[1] == '\0')
-			continue;
+		}
 
 		if (arg[1] == '-') {
 			if (!arg_parse_lopt(&i))
