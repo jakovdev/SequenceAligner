@@ -3,16 +3,15 @@ results/
 
 # Build outputs
 bin/
-build/
 out/
+build
 release/
 
 # Compiler specific files
 *.pdb
 *.d
-
-# Dependencies
-vcpkg_installed/
+*.old
+*.exe
 
 # IDE and editor files
 compile_commands.json
@@ -22,6 +21,7 @@ compile_commands.json
 .vs/
 
 # Python
+script/
 .venv/
 venv/
 __pycache__/

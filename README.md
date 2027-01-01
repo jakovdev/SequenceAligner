@@ -67,16 +67,17 @@ SequenceAligner is a command-line tool for performing all-vs-all (all-against-al
 <summary><strong>Linux</strong></summary>
 
 ### Build Dependencies
-- Clang 19+ or GCC 13+, CMake and Ninja
+- Clang 19+ or GCC 15+
 - CUDA toolkit (optional, only for kernel rebuilding during development)
 
 ### Building
 
 ```bash
-./script/build.sh
+# Replace clang with gcc if you don't have clang installed
+clang -o build build.c && ./build
 ```
 
-You will find the executable inside the `release` folder once you uncompress it.
+You will find the `seqalign` executable inside the `out/release-linux-native` folder.
 
 </details>
 
@@ -130,16 +131,17 @@ pacman -Syu
 # If you have a new installation and nothing happens then you are already up-to-date.
 
 # Install build tools
-pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+pacman -S --needed mingw-w64-ucrt-x86_64-clang mingw-w64-ucrt-x86_64-lld
 ```
 
 6. Build the project using:
 
 ```bash
-./script/build.sh
+# Replace clang with gcc if you don't have clang installed
+clang -o build build.c && ./build
 ```
 
-You will find the executable inside the `release` folder once you uncompress it.
+You will find the `seqalign.exe` executable inside the `out/release-windows-native` folder.
 
 </details>
 
@@ -148,7 +150,6 @@ You will find the executable inside the `release` folder once you uncompress it.
 ### Linux
 
 ```bash
-cd path/to/where/you/uncompressed/release
 ./seqalign [ARGUMENTS]
 ```
 ### Windows
