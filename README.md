@@ -198,16 +198,16 @@ Below are example commands to run the program. Adjust as needed.
 
 ```bash
 # Run with all required parameters
-./seqalign -i datasets/avppred.csv -m blosum50 -a nw -s 4 -o results/avppred.h5
+./seqalign -i example.fasta -m blosum50 -a nw -s 4 -o results/example.h5
 
 # Using Smith-Waterman algorithm with 8 threads and CUDA disabled
-./seqalign -i datasets/avppred.csv -m blosum62 -a sw -s 12 -e 1 -o results/avppred.h5 -T 8 -C
+./seqalign -i datasets/example.csv -m blosum62 -a sw -s 12 -e 1 -o example.h5 -T 8 -C
 
 # Gotoh algorithm with affine gaps
-./seqalign -i datasets/avppred.csv -m pam250 -a ga -s 12 -e 1 -o results/avppred.h5
+./seqalign -i example.tsv -m pam250 -a ga -s 12 -e 1 -o example.h5
 
 # Enable benchmarking mode with verbose output and without creating the HDF5 result
-./seqalign -i datasets/avppred.csv -m blosum62 -a nw -s 4 -BVW
+./seqalign -i example.ssv -m blosum62 -a nw -s 4 -BVW
 
 # List all available substitution matrices
 ./seqalign --list-matrices
