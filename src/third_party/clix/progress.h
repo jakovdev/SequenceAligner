@@ -249,8 +249,8 @@ static int p_percent(p_count_t done)
 
 static P_MONITOR_T p_monitor(void *arg)
 {
-	(void)arg;
 	P_WAIT_TIME_INIT()
+	(void)arg;
 	progress_bar(0, p_message);
 	while (P_LOAD(&p_running)) {
 		progress_bar(p_percent(P_LOAD(&p_done)), p_message);
@@ -268,7 +268,8 @@ p_bool_t progress_start(p_count_t total, int threads, int ms, const char *msg)
 	    !P_WAIT_INIT())
 		return P_FALSE;
 
-	snprintf(p_message, sizeof(p_message), "%s", msg);
+	strncpy(p_message, msg, sizeof(p_message));
+	p_message[sizeof(p_message) - 1] = '\0';
 	p_ms = ms;
 	p_total = total;
 	t_limit = total / ((p_count_t)threads * 100);
