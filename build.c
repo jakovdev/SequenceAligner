@@ -1338,6 +1338,9 @@ static void wine_path(void)
 		path_fmt(dll, "%s/libwinpthread-1.dll", dir);
 		if (file_exists(dll)) {
 			setenv("WINEPATH", dir, 1);
+			setenv("WINEDEBUG", "-all", 1);
+			setenv("EGL_LOG_LEVEL", "fatal", 1);
+			setenv("MESA_LOG_LEVEL", "fatal", 1);
 			pinfo("WINEPATH=%s", dir);
 			return;
 		}
