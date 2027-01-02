@@ -43,18 +43,18 @@ static void bench_format_time(char *buf, double sec)
 
 static void bench_format_magnitude(char *buf, double num)
 {
-	if (num < 100.0) {
+	if (num < 1e3) {
 		snprintf(buf, BUF_SIZE, "%.3f", num);
-	} else if (num < 100000.0) {
-		snprintf(buf, BUF_SIZE, "%.3f K", num / 100.0);
-	} else if (num < 100000000.0) {
-		snprintf(buf, BUF_SIZE, "%.3f M", num / 100000.0);
-	} else if (num < 100000000000.0) {
-		snprintf(buf, BUF_SIZE, "%.3f B", num / 100000000.0);
-	} else if (num < 100000000000000.0) {
-		snprintf(buf, BUF_SIZE, "%.3f T", num / 100000000000.0);
+	} else if (num < 1e6) {
+		snprintf(buf, BUF_SIZE, "%.3f K", num / 1e3);
+	} else if (num < 1e9) {
+		snprintf(buf, BUF_SIZE, "%.3f M", num / 1e6);
+	} else if (num < 1e12) {
+		snprintf(buf, BUF_SIZE, "%.3f B", num / 1e9);
+	} else if (num < 1e15) {
+		snprintf(buf, BUF_SIZE, "%.3f T", num / 1e12);
 	} else if (num < (double)((size_t)1 << 53)) {
-		snprintf(buf, BUF_SIZE, "%.3f Q", num / 100000000000000.0);
+		snprintf(buf, BUF_SIZE, "%.3f Q", num / 1e15);
 	} else {
 		snprintf(buf, BUF_SIZE, "%.3e", num);
 	}
