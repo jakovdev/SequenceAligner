@@ -57,17 +57,24 @@ progress_end(true);
 #ifndef PROGRESS_H_
 #define PROGRESS_H_
 
-#ifdef _MSC_VER
-typedef unsigned __int64 p_count_t;
+#ifndef PROGRESS_EXTENSION
+#define PROGRESS_UNDEF_PROGRESS_EXTENSION
+#if defined(__GNUC__) || defined(__clang__)
+#define PROGRESS_EXTENSION __extension__
 #else
-typedef unsigned long long p_count_t;
+#define PROGRESS_EXTENSION
 #endif
-
+#endif
+#if defined(_MSC_VER) && !defined(__clang__) && !defined(__GNUC__)
+PROGRESS_EXTENSION typedef unsigned __int64 p_count_t;
+#else
+PROGRESS_EXTENSION typedef unsigned long long int p_count_t;
+#endif
 #if (defined(__STDC_VERSION__) && __STDC_VERSION__ > 201710L) || \
 	defined(__cplusplus)
 typedef bool p_bool_t;
 #else
-typedef _Bool p_bool_t;
+PROGRESS_EXTENSION typedef _Bool p_bool_t;
 #endif
 
 /* Creates a background thread that updates the progress bar every "ms" ms.
@@ -158,12 +165,14 @@ p_bool_t progress_disable;
 #undef PROGRESS_UNDEF_WIN32_LEAN_AND_MEAN
 #endif
 
+PROGRESS_EXTENSION typedef __int64 p_int64;
+
 #define P_THREAD_T HANDLE
 #define P_MONITOR_T unsigned __stdcall
-#define P_CAST(x) ((volatile __int64 *)(x))
-#define P_ADD(ptr, val) _InterlockedExchangeAdd64(P_CAST(ptr), (__int64)(val))
+#define P_CAST(x) ((volatile p_int64 *)(x))
+#define P_ADD(ptr, val) _InterlockedExchangeAdd64(P_CAST(ptr), (p_int64)(val))
 #define P_LOAD(ptr) _InterlockedExchangeAdd64(P_CAST(ptr), 0)
-#define P_STORE(ptr, val) _InterlockedExchange64(P_CAST(ptr), (__int64)(val))
+#define P_STORE(ptr, val) _InterlockedExchange64(P_CAST(ptr), (p_int64)(val))
 #define P_CREATE(t, f) \
 	(((t) = (HANDLE)_beginthreadex(NULL, 0, f, NULL, 0, NULL)) != NULL)
 #define P_JOIN(t)                         \
@@ -345,6 +354,11 @@ void progress_end(p_bool_t success)
 #undef P_WAIT_TIME_INIT
 
 #endif /* PROGRESS_IMPLEMENTATION */
+
+#ifdef PROGRESS_UNDEF_PROGRESS_EXTENSION
+#undef PROGRESS_EXTENSION
+#undef PROGRESS_UNDEF_PROGRESS_EXTENSION
+#endif
 
 /*
 progress.h
